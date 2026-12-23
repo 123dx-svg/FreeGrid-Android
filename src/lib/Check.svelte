@@ -3,7 +3,7 @@
   import { buildAnnualReport } from "./annual";
   import { unlockedCount } from "./achievements.svelte";
   import { ACHIEVEMENTS } from "./achievements";
-  import { loadFqResult, loadFqProgress } from "./fq-test";
+  import { FQ_LENGTH, loadFqResult, loadFqProgress } from "./fq-test";
   import FqTest from "./components/FqTest.svelte";
   import BadgeWall from "./components/BadgeWall.svelte";
   import Settings from "./components/Settings.svelte";
@@ -102,7 +102,7 @@
   <section class="links vault-card">
     <button onclick={() => {resume = !saved && !!progress; panel = "test"}}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 22 8 12 22 2 8Z M2 8h20M8 8l4 14 4-14-4-6Z"/></svg>
-      财商测试 <span>{saved ? "查看结果" : progress ? "继续答题" : "开始测试"}</span>›
+      财商测试 <span>{saved ? "查看结果" : progress ? "继续 "+(progress.current+1)+" / "+progress.questions.length : FQ_LENGTH+" 题"}</span>›
     </button>
     {#if saved && progress}
       <button onclick={() => {resume = true; panel = "test"}}>继续上次重测 <span>{Math.min(progress.current + 1,progress.questions.length)} / {progress.questions.length}</span>›</button>

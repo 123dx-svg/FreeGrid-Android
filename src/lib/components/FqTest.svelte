@@ -5,7 +5,6 @@
   import { store } from "../store.svelte";
   import { deriveDashboard } from "../derive";
   import {
-    QUESTIONS,
     sampleQuestions,
     buildResult,
     composeResult,
@@ -50,9 +49,8 @@
   let stored = $state<FqStored | null>(null);
   let flipped = $state(false); // 结果卡:正面/背面
 
-  const QUIZ_LEN = 50; // 每次测试固定 50 题(从题库分层随机抽)
   let quizQuestions = $state<FqQuestion[]>([]);
-  const total = $derived(quizQuestions.length || QUIZ_LEN);
+  const total = $derived(quizQuestions.length);
   const result = $derived(stored ? composeResult(stored, metrics) : null);
   const fam = $derived(familyOf(result?.code ?? "开稳"));
   // 每极的 2 字说明词(替代难懂的裸代号)
@@ -103,7 +101,7 @@
 
   function startFreshQuiz() {
     clearFqProgress();
-    quizQuestions = sampleQuestions(QUIZ_LEN);
+    quizQuestions = sampleQuestions();
     answers = new Array(quizQuestions.length).fill(-1);
     current = 0;
     locked = false;
@@ -120,12 +118,11 @@
     stage = "quiz";
   }
 
-  function beginQuiz() {
-    startFreshQuiz();
-  }
+  let advance: ReturnType<typeof setTimeout> | undefined;
 
   // 中途退出:保留本次抽到的题目 + 已答进度,下次续答
   function requestClose() {
+    clearTimeout(advance);
     if (stage === "quiz" && quizQuestions.length) {
       saveFqProgress({ questions: quizQuestions, answers, current, date: new Date().toISOString() });
     }
@@ -136,7 +133,7 @@
     if (locked) return;
     answers[current] = idx;
     locked = true;
-    setTimeout(() => {
+    advance = setTimeout(() => {
       if (current >= total - 1) {
         finish();
       } else {
@@ -147,7 +144,7 @@
   }
 
   function back() {
-    if (current > 0) {
+    if (!locked && current > 0) {
       current -= 1;
       locked = false;
     }
@@ -226,7 +223,7 @@
 
   function retest(e: Event) {
     e.stopPropagation();
-    beginQuiz();
+    startFreshQuiz();
   }
 
   const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -294,21 +291,7 @@
 
 {#if stage !== "result"}
   <Sheet {open} title="财商人格测试" wide onClose={requestClose}>
-    {#if stage === "intro"}
-      <div class="fq-intro">
-        <div class="fq-intro-badge">
-          <FqEmblem code="开进远研" size={92} animated />
-        </div>
-        <h2 class="fq-intro-title">财商人格测试</h2>
-        <p class="fq-intro-sub">题库 {QUESTIONS.length} 题 · 每次随机抽 {QUIZ_LEN} 题<br />测出你的财商人格 + 财商分,看看你是哪一型</p>
-        <ul class="fq-intro-pts">
-          <li>· 4 个维度组合出 <b>16 种财商人格</b></li>
-          <li>· 结合你的真实记账,给出 <b>财商分</b></li>
-          <li>· 一只专属小精灵 + 可分享人格卡</li>
-        </ul>
-        <button class="fq-btn primary" onclick={beginQuiz}>开始测试 →</button>
-      </div>
-    {:else if stage === "quiz"}
+    {#if stage === "quiz"}
       {@const q = quizQuestions[current]}
       <div class="fq-quiz">
         <div class="fq-prog">
@@ -438,45 +421,6 @@
 
 <style>
   .fq-config :global(.backdrop) {z-index:220}
-  /* ── 介绍页 ── */
-  .fq-intro {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: var(--sp-md);
-    padding: var(--sp-sm) 0 var(--sp-md);
-  }
-  .fq-intro-badge {
-    opacity: 0.9;
-  }
-  .fq-intro-title {
-    font-size: 24px;
-    font-weight: 600;
-    color: var(--ink);
-    margin: 0;
-  }
-  .fq-intro-sub {
-    font-size: 14px;
-    line-height: 1.6;
-    color: var(--ink-muted);
-    margin: 0;
-  }
-  .fq-intro-pts {
-    list-style: none;
-    margin: var(--sp-sm) 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 13px;
-    color: var(--ink-muted);
-    text-align: left;
-  }
-  .fq-intro-pts b {
-    color: var(--ink);
-  }
-
   /* ── 答题 ── */
   .fq-quiz {
     display: flex;

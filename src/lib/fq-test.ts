@@ -1,5 +1,5 @@
 // ============================================================================
-// 财商人格测试(仿 MBTI)—— 题库 120 题,每次按维度分层随机抽 50 题 · 每题 3 选项(含行为学题) · 4 维 · 16 型 · 财商分
+// 财商人格测试(仿 MBTI)—— 题库 120 题,每次按维度分层随机抽 20 题 · 每题 3 选项(含行为学题) · 4 维 · 16 型 · 财商分
 // 纯本地、零网络、零依赖。类型纯看问卷;财商分 = 问卷分 + 真实记账数据(自适应权重)。
 // ============================================================================
 
@@ -24,7 +24,7 @@ export interface FqQuestion {
   options: FqOption[];
 }
 
-// ── 题库(生活化场景 · 每题 3 选项 · 含行为学题;每次随机抽 50 题)──
+// ── 题库(生活化场景 · 每题 3 选项 · 含行为学题;每个维度随机抽 5 题)──
 export const QUESTIONS: FqQuestion[] = [
   // —— 收入观:开 / 省 ——
   { text: "一笔计划外的钱到手(奖金、红包),你更想?", options: [
@@ -993,11 +993,10 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-/**
- * 从题库按维度分层随机抽 count 题(默认 50):4 维尽量均衡,保证 16 型分型稳定;
- * 各维配额 = 尽量平均(如 50→13/13/12/12),不足则由其它维补足;最后整体洗牌打乱顺序。
- */
-export function sampleQuestions(count = 50, pool: FqQuestion[] = QUESTIONS): FqQuestion[] {
+export const FQ_LENGTH = 20;
+
+/** 新测每个维度各五题，避免平票。续答沿用原题组，不重新抽题。 */
+export function sampleQuestions(count = FQ_LENGTH, pool: FqQuestion[] = QUESTIONS): FqQuestion[] {
   const byAxis: Record<AxisKey, FqQuestion[]> = { income: [], risk: [], time: [], decision: [] };
   for (const q of pool) byAxis[questionAxis(q)].push(q);
   const axes: AxisKey[] = ["income", "risk", "time", "decision"];

@@ -9,11 +9,12 @@
 
   let {report,onClose}:{report:AnnualReport;onClose:()=>void}=$props();
   const native=Capacitor.isNativePlatform();
-  let amounts=$state(false);
-  const film=$derived(yearFilm(report,amounts));
+  let sharing=$state(false), amounts=$state(false);
+  const film=$derived(yearFilm(report,sharing && amounts));
   let canvas:HTMLCanvasElement;
   let time=$state(0), playing=$state(false), recording=$state(false), saving=$state(false);
-  let fault=$state(""), clip=$state<Blob|null>(null);
+  let fault=$state("");
+  let mounted=false;
   let frame=0, last=0;
   let recorder:MediaRecorder | null=null;
   let stream:MediaStream | null=null;
@@ -57,12 +58,22 @@
     stream=null;
     recording=false;
   }
+  function shareOptions() {
+    pause();
+    fault="";
+    amounts=false;
+    sharing=true;
+  }
   function abort(message="") {
     pause();
     release();
+    sharing=false;
+    amounts=false;
     fault=message;
+    if (mounted) paint();
   }
   onMount(()=>{
+    mounted=true;
     time=1.5;
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) paint();
     else {time=0;play();}
@@ -71,6 +82,7 @@
     }
     document.addEventListener("visibilitychange",background);
     return ()=>{
+      mounted=false;
       document.removeEventListener("visibilitychange",background);
       abort();
     };
@@ -79,7 +91,6 @@
   function record() {
     pause();
     fault="";
-    clip=null;
     time=0;
     const failed="无法生成视频，请尝试更新系统 WebView 或使用桌面浏览器";
     try {
@@ -94,10 +105,10 @@
         if (current!==recorder) return;
         const result=new Blob(parts,{type:current.mimeType || mime});
         release();
-        if (!result.size || time<duration) {fault=failed;return;}
-        clip=result;
+        if (!result.size || time<duration) {abort(failed);return;}
         time=1.5;
-        paint();
+        abort();
+        void save(result);
       };
       current.start();
       recording=true;
@@ -105,8 +116,8 @@
     } catch {abort(failed);}
   }
 
-  async function save() {
-    if (!clip || !film || saving) return;
+  async function save(clip: Blob) {
+    if (!film || saving) return;
     const name="FreeGrid-"+film.year+"-"+Date.now()+(clip.type.startsWith("video/mp4")?".mp4":".webm");
     saving=true;
     fault="";
@@ -120,6 +131,7 @@
           reader.readAsDataURL(blob);
         });
         const file=await Filesystem.writeFile({directory:Directory.Cache,path:name,data});
+        if (!mounted) return;
         await Share.share({files:[file.uri],dialogTitle:"分享年度回看"});
       } else {
         const link=document.createElement("a");
@@ -133,7 +145,7 @@
   }
 </script>
 
-<Sheet open title={report.yearLabel+" · 年度回看"} {onClose}>
+<Sheet open title={sharing ? "分享年度回看" : report.yearLabel+" · 年度回看"} onClose={()=>sharing ? abort() : onClose()}>
   <div class="film">
     <canvas bind:this={canvas} width="720" height="1280" aria-label="年度收支回看">
       {film?.scenes.flat().join(" ")}
@@ -144,14 +156,23 @@
         oninput={e=>{pause();time=e.currentTarget.valueAsNumber;paint();}}/>
       <span class="num">{Math.floor(time)} / {duration}s</span>
     </div>
-    <label><input type="checkbox" checked={amounts} disabled={recording || saving}
-      onchange={e=>{amounts=e.currentTarget.checked;clip=null;fault="";time=1.5;paint();}}/> 显示金额</label>
-    {#if supported}
-      <button class="action" disabled={saving} onclick={()=>recording?abort():clip?save():record()}>
-        {recording?"取消生成 · "+Math.floor(time/duration*100)+"%":clip?(native?"分享视频":"下载视频"):"生成视频"}
-      </button>
+    {#if recording}
+      <button class="action" onclick={()=>abort()}>取消生成 · {Math.floor(time/duration*100)}%</button>
+      <small>正在本机生成，请保持前台</small>
+    {:else if sharing}
+      <label><input type="checkbox" checked={amounts}
+        onchange={e=>{amounts=e.currentTarget.checked;pause();time=6;paint();}}/> 显示金额</label>
+      <small>{amounts?"视频将包含收支金额":"仅显示笔数、月份和比例，不含备注"}</small>
+      <div class="choices">
+        <button onclick={()=>abort()}>取消</button>
+        <button class="action" onclick={record}>{native?"生成并分享":"生成并下载"}</button>
+      </div>
+    {:else if supported}
+      <button class="action" disabled={saving} onclick={shareOptions}>{saving?"处理中…":"分享视频"}</button>
+    {:else}
+      <small>当前设备仅支持预览</small>
     {/if}
-    <small role="status">{fault || (!supported?"当前设备仅支持预览":recording?"正在本机生成，请保持前台":amounts?"视频包含收支金额，分享前请确认":"仅显示笔数、月份和比例，不含备注")}</small>
+    {#if fault}<small role="status">{fault}</small>{/if}
   </div>
 </Sheet>
 
@@ -163,6 +184,7 @@
   input {accent-color:var(--sky)}
   input[type=range] {flex:1;min-width:0;width:0}
   .num,small {font-size:12px;color:var(--ink-muted)}
-  label {display:flex;gap:5px;align-items:center}
+  label {display:flex;gap:5px;align-items:center;min-height:36px;cursor:pointer}
+  .choices {display:grid;grid-template-columns:1fr 2fr;gap:10px;width:100%}
   .action {border-radius:20px;width:100%;background:var(--sky);color:#10192a;padding:12px;font-weight:600}
 </style>

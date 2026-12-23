@@ -11,6 +11,7 @@ import { forecasts, dividendEntry, passiveReceipts, sameDividend } from "./divid
 import { monthlyReview } from "./monthly-review";
 import { deriveDashboard } from "./derive";
 import { buildAnnualReport } from "./annual";
+import { AXES, sampleQuestions, questionAxis, saveFqProgress, loadFqProgress } from "./fq-test";
 import { featuredYear, yearFilm } from "./year-film";
 import { parseImport } from "./import-adapters";
 import { buildFullBackup, parseFullBackup, restoreFullBackup } from "./backup-full";
@@ -34,6 +35,20 @@ beforeEach(() => {
   });
   initStore();
   clearAll();
+});
+
+describe("财商自测", () => {
+  it("新测抽取 20 道不同的问题，四个维度各五题", () => {
+    const items = sampleQuestions();
+    expect(items).toHaveLength(20);
+    expect(new Set(items).size).toBe(20);
+    for (const a of AXES) expect(items.filter(q=>questionAxis(q)===a.key)).toHaveLength(5);
+  });
+  it("旧版 50 题续答保留原题组及超过 20 题的进度", () => {
+    const old = {questions:sampleQuestions(50),answers:[...Array(26).fill(1),...Array(24).fill(-1)],current:26,date:now.toISOString()};
+    saveFqProgress(old);
+    expect(loadFqProgress()).toEqual(old);
+  });
 });
 
 describe("年度回看", () => {
