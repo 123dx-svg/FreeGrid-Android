@@ -43,12 +43,13 @@
 - 硬件加速 WHPX 可用。
 
 ## 🔐 签名铁律（升级不丢数据的地基，绝不可破）
-- **release keystore**：`F:\AIGenerate\APP\keystore\freegrid-release.jks`（仓库外，有效期 ~27 年，别名 `freegrid`）。
-- **口令**：在 `android/keystore.properties`（**已 gitignore，不入库**）。证书 `CN=FreeGrid`，SHA-256 指纹 `0ce657932cd56ec583fd081812d2870a3c50ed9f655d33abadd5dadab6405d87`。
+- **2026 换签** 旧版截至 v2.77，旧证书 SHA-256 为 `0ce657932cd56ec583fd081812d2870a3c50ed9f655d33abadd5dadab6405d87`，原电脑故障。用户授权从 v2.78 起使用独立签名。保留包名，新旧签名不可覆盖，旧用户必须先导出并核实完整备份。详见 [发布与迁移](docs/android-updates.md)。
+- **release keystore** 使用 `%USERPROFILE%\.android\freegrid-release-2026\freegrid-release.jks`，别名 `freegrid`。同目录保存 `keystore.properties`，本地构建用副本位于 `android/keystore.properties`，均不入库。新证书 SHA-256 为 `747c8e50896309a3afc7c61dd84813d0924e03ded1ebb27c2272e90d5cef0c3e`。
+- **发布通道** 使用 `android-2026-v版本号` 标签并勾选 GitHub Pre-release，禁止设为 Latest，避免旧签名用户收到不兼容的升级提示。
 - **铁律 1**：`freegrid-release.jks` + `keystore.properties` **必须异地备份**。丢了 = 所有老用户永远无法再升级。
-- **铁律 2**：每次发布 **`versionCode` 必须 +1**（在 `android/app/build.gradle`）。当前已到 101（v2.78，待签名发布）。
+- **铁律 2**：每次发布 **`versionCode` 必须 +1**（在 `android/app/build.gradle`）。当前已到 101（v2.78，2026 签名）。
 - **铁律 3**：**debug 签名与 release 签名互不兼容**。给用户/装真机**永远用 release 版**（`build-release.bat`）。debug↔release 互切必须卸载=丢数据。
-- **铁律 4**：升级用 `adb install -r <release-apk>`（不卸载，保数据）。✅ 已实测 vc2→vc3 数据保留。
+- **铁律 4**：同签名升级用 `adb install -r <release-apk>`（不卸载，保数据）。✅ 已实测 vc2→vc3 数据保留。
 - 用户的**小米 14 Pro 从第一次就装 release 版**，否则将来切 release 要卸载丢数据。
 
 ## 数据存储与迁移（现状）

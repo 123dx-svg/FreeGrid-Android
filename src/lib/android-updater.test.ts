@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { releaseUpdate, releaseApi, downloadPercent } from "./android-update-utils";
+import { latestChannelRelease, releaseUpdate, releaseApi, downloadPercent } from "./android-update-utils";
 
 const native=vi.hoisted(()=>({
   canInstallPackages:vi.fn(),openInstallSettings:vi.fn(),openInstaller:vi.fn(),getInfo:vi.fn(),
@@ -9,16 +9,16 @@ vi.mock("@capacitor/core",()=>({Capacitor:{getPlatform:()=>"android"},registerPl
 vi.mock("@capacitor/app",()=>({App:native}));
 vi.mock("@capacitor/filesystem",()=>({Directory:{Cache:"CACHE"},Filesystem:native}));
 
-const url="https://github.com/123dx-svg/FreeGrid-Android/releases/download/v2.79/app-release.apk";
+const url="https://github.com/123dx-svg/FreeGrid-Android/releases/download/android-2026-v2.79/app-release.apk";
 const apk={name:"app-release.apk",browser_download_url:url,size:5000};
-const release={tag_name:"v2.79",draft:false,prerelease:false,body:"- 新版本",assets:[apk]};
+const release={tag_name:"android-2026-v2.79",draft:false,prerelease:true,body:"- 新版本",assets:[apk]};
 const fetchRelease=vi.fn();
 
 describe("GitHub 正式更新",()=>{
   beforeEach(()=>{
     vi.resetModules();
     vi.resetAllMocks();
-    vi.stubGlobal("fetch",fetchRelease.mockResolvedValue({ok:true,json:async()=>release}));
+    vi.stubGlobal("fetch",fetchRelease.mockResolvedValue({ok:true,json:async()=>[release]}));
     native.getInfo.mockResolvedValue({version:"2.78"});
     native.canInstallPackages.mockResolvedValue({allowed:true});
     native.addListener.mockResolvedValue({remove:native.remove.mockResolvedValue(undefined)});
@@ -28,10 +28,18 @@ describe("GitHub 正式更新",()=>{
   });
   afterEach(()=>vi.unstubAllGlobals());
 
+  it("迁移通道独立选择最高版本，不混入原签名或其他平台的发布",()=>{
+    const old={...release,prerelease:false,tag_name:"v9.99"};
+    const list=[old,{...release,tag_name:"android-2026-v2.8"},release,
+      {...release,draft:true,tag_name:"android-2026-v3.00"},{...release,tag_name:"desktop-v5.0"}];
+    expect(latestChannelRelease(list)).toBe(release);
+    expect(()=>latestChannelRelease([old])).toThrow();
+  });
+
   it("仅允许指定仓库、对应标签、已发布的安装包",()=>{
     expect(releaseUpdate(release,"2.78")).toMatchObject({url,size:5000,version:"2.79"});
     expect(releaseUpdate(release,"2.80").url).toBe("");
-    for (const bad of [{prerelease:true},{draft:true},{assets:[]},{assets:[{...apk,state:"new"}]},
+    for (const bad of [{tag_name:"v2.79"},{draft:true},{assets:[]},{assets:[{...apk,state:"new"}]},
       {assets:[{...apk,name:"app-debug.apk",browser_download_url:url.replace("release.apk","debug.apk")}]},
       ...["http://github.com","https://elsewhere.com","https://github.com/other"].map(host=>({assets:[{...apk,browser_download_url:url.replace("https://github.com",host)}]})),
       {assets:[{...apk,browser_download_url:url.replace("v2.79","v2.78")}]}]) {

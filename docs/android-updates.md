@@ -1,14 +1,21 @@
 # 自由日记 Android 更新发布
 
-应用从 [GitHub Releases](https://github.com/123dx-svg/FreeGrid-Android/releases) 的 [最新正式版 API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 获取版本与附件。普通提交、仅推送标签、草稿和预发布版不会触发提示。
+**v2.77 及更早用户请先备份，暂时不要卸载。** v2.78 更换了发布签名，应用包名仍为 `com.freegrid.app`，无法直接覆盖旧版。第一次安装可直接使用。已经使用新签名的用户后续可以覆盖升级。
+
+## 从旧版迁移
+
+1. 在旧版打开「自检 → 设置 → 数据 · 备份与导入 → 完整备份 · 换机迁移」，选择「导出全部数据」。完整备份不包含 AI 密钥，需要单独保管。CSV 和年度账单都不能替代完整备份。
+2. 将 `freegrid-full-*.json` 保存到应用外，并在电脑等其他设备保留副本。确认文件能打开且包含 `freegrid-data-v1`。建议在另一台空白设备试导入并核对资产、收支和设置。备份含个人财务信息，请妥善保管。
+3. **未确认备份可用前，请勿卸载或清除数据。** 确认后，手动卸载旧版，安装本页签名 APK。
+4. 在新版选择「自检 → 个人中心 → 数据 · 备份与导入 → 完整备份 · 换机迁移 → 一键导入全部」，选择备份并核对数据。导入会覆盖新版当前数据。
 
 ## 发布步骤
 
-1. 在 `android/app/build.gradle` 中将 `versionCode` 加一并提高 `versionName`。保持包名 `com.freegrid.app`、原发布签名和账本存储键不变。
-2. 在已配置 JDK 21、SDK 和原签名的 Windows 工程目录运行 `npm run release:android`。等待签名校验通过，取出 `android/app/build/outputs/apk/release/app-release.apk`。
-3. 新建 GitHub Release，标签使用与 `versionName` 一致的数字版本，前面加 v。例如版本为 `2.79` 时，标签为 `v2.79`，附件建议命名为 `FreeGrid-Android-v2.79.apk`。只有一个 APK 时也可保留 `app-release.apk`。
-4. 上传签名包并等上传完成，将简要更新说明放在发布正文前八行。将该 Release 作为最新正式版发布。不要上传签名文件或口令。
-5. 从旧版安卓应用打开「自检 → 软件更新」，核对新版本和包大小。点击下载，确认进度随传输变化，按系统提示确认安装。升级后核对版本、资产和流水。无需卸载。
+1. 在 `android/app/build.gradle` 中将 `versionCode` 加一并提高 `versionName`。保留包名、账本键和 2026 签名。
+2. 在已配置 JDK 21、SDK 和 2026 签名的 Windows 工程目录运行 `npm run release:android`。等待签名校验通过，取出 `android/app/build/outputs/apk/release/app-release.apk`。也可手动运行 Android unsigned APK 工作流，下载对应提交的产物，核对 SHA-256 后在本机签名并验证。
+3. 新版读取 [GitHub Releases 列表](https://docs.github.com/en/rest/releases/releases#list-releases)，从最近 50 条公开发布中匹配 `android-2026-v` 前缀，取最高数字版本。示例标签 `android-2026-v2.79`，版本名 `2.79`。每次只上传一个已签名 APK。普通提交、仅推送标签、草稿均不触发升级。
+4. **勾选 Pre-release，切勿设为 Latest**。这是为了隔离旧签名的 `releases/latest` 通道。新签名客户端只按专属标签检查。禁止上传 JKS 或口令。发布前核对包名、版本号和签名指纹 `747c8e50896309a3afc7c61dd84813d0924e03ded1ebb27c2272e90d5cef0c3e`。
+5. 从 v2.78 起，使用「自检 → 软件更新」验证同签名更新。首次跨签名安装请按上文迁移。
 
 ## 检测与安装
 

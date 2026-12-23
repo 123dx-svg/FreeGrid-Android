@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
-import { compareAndroidVersions, releaseApi, releaseUpdate, downloadPercent } from "./android-update-utils";
+import { compareAndroidVersions, latestChannelRelease, releaseApi, releaseUpdate, downloadPercent } from "./android-update-utils";
 
 interface ApkInstallerPlugin {
   canInstallPackages(): Promise<{ allowed: boolean }>;
@@ -60,7 +60,7 @@ export async function checkForAndroidUpdate():Promise<void> {
       signal:controller.signal,headers:{Accept:"application/vnd.github+json"}
     });
     if (!response.ok) throw Error(String(response.status));
-    const release=releaseUpdate(await response.json(),update.current);
+    const release=releaseUpdate(latestChannelRelease(await response.json()),update.current);
     update.version=release.version;
     update.downloadUrl=release.url;
     update.total=update.expectedSize=release.size;

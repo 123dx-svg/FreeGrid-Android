@@ -1,5 +1,7 @@
 # FreeGrid Web · Windows 桌面版 + 在线 demo
 
+> **Android 用户请先阅读 [v2.78 迁移说明](docs/android-updates.md)。** 本次更换发布签名，旧版必须在卸载前导出并核实完整备份。[迁移版下载页](https://github.com/123dx-svg/FreeGrid-Android/releases/tag/android-2026-v2.78)
+
 > FreeGrid 的 **Windows 桌面版**，外加一个**在线 demo**（这个仓库也是网页版的源码）。把「财富自由」折算成你每天看得见的「自由天数」——别的记账软件告诉你花了多少，FreeGrid 让你看见**代价**。
 >
 > *The Windows desktop build of FreeGrid, plus a no-backend web demo.*

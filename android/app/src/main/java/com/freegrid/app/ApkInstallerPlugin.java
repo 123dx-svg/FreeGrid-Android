@@ -21,7 +21,7 @@ import java.security.MessageDigest;
 
 @CapacitorPlugin(name = "ApkInstaller")
 public class ApkInstallerPlugin extends Plugin {
-    private static final String RELEASE_CERT_SHA256 = "0ce657932cd56ec583fd081812d2870a3c50ed9f655d33abadd5dadab6405d87";
+    private static final String RELEASE_CERT_SHA256 = "747c8e50896309a3afc7c61dd84813d0924e03ded1ebb27c2272e90d5cef0c3e";
 
     @PluginMethod
     public void canInstallPackages(PluginCall call) {

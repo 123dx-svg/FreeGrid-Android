@@ -11,7 +11,7 @@ if (existsSync(portable)) env.JAVA_HOME = portable;
 const java = join(env.JAVA_HOME ?? "", "bin/java.exe");
 const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT || join(env.LOCALAPPDATA ?? "", "Android/Sdk");
 const missing = [];
-if (!existsSync("android/keystore.properties")) missing.push("原发布签名配置 android/keystore.properties");
+if (!existsSync("android/keystore.properties")) missing.push("2026 迁移版签名配置 android/keystore.properties");
 if (!existsSync(java) || !/version "21[."]/.test(spawnSync(java, ["-version"], {encoding:"utf8"}).stderr ?? "")) missing.push("JDK 21 (JAVA_HOME)");
 if (!existsSync(join(sdk, "platforms/android-36/android.jar"))) missing.push("Android SDK 36 (ANDROID_HOME)");
 const builds = join(sdk, "build-tools");
@@ -42,7 +42,7 @@ run("node_modules\\.bin\\cap.cmd sync android");
 run("gradlew.bat :app:assembleRelease --no-parallel --max-workers=1", "android", 3);
 const apk = "android/app/build/outputs/apk/release/app-release.apk";
 const verify = spawnSync(java, ["-jar", join(builds, tools, "lib/apksigner.jar"), "verify", "--print-certs", apk], {encoding:"utf8"});
-if (verify.status !== 0 || !verify.stdout.toLowerCase().includes("0ce657932cd56ec583fd081812d2870a3c50ed9f655d33abadd5dadab6405d87")) {
+if (verify.status !== 0 || !verify.stdout.toLowerCase().includes("747c8e50896309a3afc7c61dd84813d0924e03ded1ebb27c2272e90d5cef0c3e")) {
   console.error("签名验证未通过，请勿使用生成物。");
   process.exit(1);
 }
