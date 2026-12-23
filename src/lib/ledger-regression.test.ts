@@ -12,7 +12,7 @@ import { monthlyReview } from "./monthly-review";
 import { deriveDashboard } from "./derive";
 import { buildAnnualReport } from "./annual";
 import { AXES, sampleQuestions, questionAxis, saveFqProgress, loadFqProgress } from "./fq-test";
-import { featuredYear, yearFilm } from "./year-film";
+import { featuredYear, yearReview } from "./year-review";
 import { parseImport } from "./import-adapters";
 import { buildFullBackup, parseFullBackup, restoreFullBackup } from "./backup-full";
 import { localFileOnly, validLedger, canRestoreLedger } from "./ledger-validation";
@@ -59,20 +59,105 @@ describe("年度回看", () => {
     expect(featuredYear(new Date(2027,0,8))).toBeNull();
   });
   it("只统计当年实际入账数据，默认画面不含金额、来源或备注", () => {
-    const reel = (show=false) => yearFilm(buildAnnualReport(store,2026),show);
+    const reel = (show=false) => yearReview(buildAnnualReport(store,2026),store,true,show);
     expect(reel()).toBeNull();
     pay(25);
     pay(300,new Date(2025,1,1));
     expect(JSON.stringify(reel())).not.toMatch(/Infinity|NaN/);
     addIncome(100,"私人来源",true,"不要展示",now,now);
-    expect(reel()?.scenes[0][2]).toBe("2 笔记录");
-    expect(reel()?.scenes[2][2]).toBe("75%");
-    expect(reel()?.scenes[3][2]).toBe("100%");
-    expect(JSON.stringify(reel())).not.toMatch(/¥|私人来源|不要展示/);
+    expect(reel()?.pages[0].value).toBe("2 笔");
+    expect(reel()?.pages.find(p=>p.graphic.kind==="passive")?.value).toBe("100%");
+    expect(reel()?.pages.find(p=>p.graphic.kind==="horizon")?.value).toBe("3 个月");
+    expect(JSON.stringify(reel())).not.toMatch(/¥|私人来源|不要展示|饮食/);
     expect(JSON.stringify(reel(true))).toContain("¥75");
-    expect(JSON.stringify(reel(true))).not.toMatch(/私人来源|不要展示/);
-    expect(yearFilm(buildAnnualReport(store,"all"),false)).toBeNull();
-    expect(yearFilm(buildAnnualReport(store,{y:2026,q:4}),false)).toBeNull();
+    expect(JSON.stringify(reel(true))).not.toMatch(/私人来源|不要展示|饮食/);
+    expect(yearReview(buildAnnualReport(store,"all"),store)).toBeNull();
+    expect(yearReview(buildAnnualReport(store,{y:2026,q:4}),store)).toBeNull();
+  });
+  it("按天去重，按支出金额降序统计达到一半所需笔数，忽略空白月",()=>{
+    pay(20,past); pay(25,past); pay(30,now); pay(25,new Date(2026,11,22));
+    const pages=yearReview(buildAnnualReport(store,2026),store)!.pages;
+    expect(pages[0].subtitle).toBe("3 天有记录，最长连续 2 天");
+    expect(pages.map(p=>p.graphic.kind)).toEqual(["planet","categories","frequent","dots","letter"]);
+    expect(pages[3].value).toBe("2 笔");
+    expect(pages[3].subtitle).toContain("55%");
+  });
+  it("同比只比较两年有支出记录且已经结束的月份",()=>{
+    for(const y of [2025,2026]) {
+      for(const m of [0,3,11]) pay(y===2025?100:50,new Date(y,m,5));
+    }
+    pay(300,new Date(2026,4,5));
+    const pages=yearReview(buildAnnualReport(store,2026),store,false,false,now)!.pages;
+    const compare=pages.find(p=>p.graphic.kind==="comparison");
+    expect(compare?.value).toBe("少了 50%");
+    expect(compare?.graphic).toMatchObject({bars:[[1,1,.5],[4,1,.5]]});
+  });
+  it("不把自定义分类名或备注带入画面，金额只能从分享选项开启",()=>{
+    addExpense(888,"私人分类","私人备注",now,now);
+    addIncome(99,"工资",false,"",now,now);
+    const pages=yearReview(buildAnnualReport(store,2026),store,false,true)!.pages;
+    expect(JSON.stringify(pages)).not.toMatch(/¥|私人|Infinity|NaN/);
+    expect(pages.find(p=>p.graphic.kind==="horizon")?.title).toBe("支出超过收入");
+  });
+});
+
+describe("年度回看的生活细节",()=>{
+  const recap=(share=false)=>yearReview(buildAnnualReport(store,2026),store,share,false,now)!;
+  it("不把不同归档日、导入占位或分红当成夜间流水",()=>{
+    addExpense(11,"饮食","",past,new Date(2026,11,16,23,59));
+    addExpense(12,"日用","",past,new Date("2026-12-17T12:00:00Z"));
+    addIncome(10,DIVIDEND,true,"",past,new Date(2026,11,17,23,56));
+    expect(recap().pages.some(p=>p.graphic.kind==="clock")).toBe(false);
+    addExpense(15,"交通","",past,new Date(2026,11,17,23,47));
+    const clock=recap().pages.find(p=>p.graphic.kind==="clock");
+    expect(clock?.value).toBe("23:47");
+    expect(clock?.subtitle).toContain("12 月 17 日");
+    expect(recap(true).pages.find(p=>p.graphic.kind==="clock")?.subtitle).not.toContain("17 日");
+  });
+  it("旧渠道不计新增，同一渠道按自然月去重，模型概括和分享不含原文",()=>{
+    addIncome(500,"工资",false,"",past,past);
+    expect(recap().pages.some(p=>p.label==="新收入渠道")).toBe(false);
+    const old=new Date(2024,5,7);
+    addIncome(800,"工资",false,"",old,old);
+    for(const d of [now,past,new Date(2026,3,1)]) addIncome(40,"私人来源",false,"私人备注",d,d);
+    const fresh=recap().pages.find(p=>p.label==="新收入渠道");
+    expect(fresh?.value).toBe("1 个");
+    expect(fresh?.subtitle).toContain("2 个月");
+    expect(JSON.stringify(recap(true))).not.toMatch(/私人|工资/);
+    expect(recap().facts.join()).not.toMatch(/私人|工资|[0-9]/);
+  });
+  it("按同一持仓的净增股数识别连续月，明确标记后才算定投，跨年、减持和空月中断",()=>{
+    vi.useFakeTimers();
+    try {
+      pay(10);
+      const stock={code:"515180",price:2,previous:2,cost:1.6,asOf:"2026-12-18 15:00:00"};
+      const edit=(month:number,shares:number,recurring?:boolean)=>{
+        vi.setSystemTime(new Date(2026,month-1,10,12));
+        expect(saveHolding(store.assets.assetItems[0]?.id??null,{...stock,shares},null,"私人持仓",recurring)).toBe(true);
+      };
+      edit(1,10);edit(2,12);edit(3,14);edit(3,15);
+      const plan=()=>recap().pages.find(p=>p.label==="坚持的力量");
+      expect(plan()?.value).toBe("2 个月");
+      expect(plan()?.title).toContain("增持");
+      edit(4,13);edit(6,15,true);edit(7,16,true);edit(8,17,true);
+      edit(8,18,undefined);
+      const backup=JSON.parse(exportJSONString());
+      clearAll();
+      expect(importBackup(backup)).toBe(true);
+      initStore();
+      expect(plan()?.title).toContain("定投");
+      expect(plan()?.value).toBe("3 个月");
+      expect(recap().pages.find(p=>p.label==="持仓快照")?.value).toBe("+25%");
+      expect(JSON.stringify(recap(true))).not.toMatch(/私人持仓|515180/);
+      edit(8,18,false);
+      expect(plan()?.value).toBe("2 个月");
+      edit(8,18,true);
+      expect(plan()?.value).toBe("3 个月");
+      edit(8,15);
+      expect(plan()?.value).toBe("2 个月");
+      store.assets.assetItems[0].holding!.asOf="2027-01-03 13:00:00";
+      expect(recap().pages.some(p=>p.label==="持仓快照")).toBe(false);
+    } finally {vi.useRealTimers();}
   });
 });
 

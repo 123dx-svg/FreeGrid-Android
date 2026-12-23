@@ -134,7 +134,7 @@ export function fromBackup(json: BackupJSON): Parsed {
     category: json.app_meta?.scope ? e.category : suggestCategory(e.category).canonical,
     note: e.note ?? "",
     date: parseYMD(e.date) ?? new Date(),
-    createdAt: parseISO(e.created_at),
+    createdAt: e.created_at ? parseISO(e.created_at) : parseYMD(e.date) ?? new Date(),
   }));
   const incomes: Income[] = (json.incomes ?? []).map((i, index) => ({
     affectsCash: !historyInc.has(index),
@@ -145,7 +145,7 @@ export function fromBackup(json: BackupJSON): Parsed {
     dividendId: typeof i.dividend_id==='string' ? i.dividend_id : undefined,
     note: i.note ?? "",
     date: parseYMD(i.date) ?? new Date(),
-    createdAt: parseISO(i.created_at),
+    createdAt: i.created_at ? parseISO(i.created_at) : parseYMD(i.date) ?? new Date(),
   }));
   const passiveSources: PassiveSource[] = (json.passive_sources ?? []).map((p) => ({
     id: nid(),
@@ -502,7 +502,7 @@ export function updateAssetItem(
 }
 
 // 持仓估值仅更新资产快照，保留现金和流水。编辑时按 ID 替换，避免重复计入。
-export function saveHolding(id:string | null, data:Holding, rates:CnyRates|null, name:string) {
+export function saveHolding(id:string | null, data:Holding, rates:CnyRates|null, name:string, recurring?:boolean) {
   const value = valuation(data, rates);
   if (!value) return false;
   const current = store.assets.assetItems.find(a=>a.id === id);
@@ -514,8 +514,13 @@ export function saveHolding(id:string | null, data:Holding, rates:CnyRates|null,
     value.holding.trackedSince=old.trackedSince;
     value.holding.dividendReminders=old.dividendReminders;
     const changes=old.changes ?? [];
-    value.holding.changes=old.shares!==data.shares && !changes.some(c=>c.day>=day)
-      ? [...changes,{day,before:old.shares}] : old.changes;
+    const today=changes.at(-1)?.day===day ? changes.at(-1) : undefined;
+    const before=today?.before ?? old.shares;
+    if (today || old.shares!==data.shares && !changes.some(c=>c.day>day)) {
+      const marked=data.shares>before && (recurring ?? today?.recurring);
+      const change={day,before,...(marked ? {recurring:true} : {})};
+      value.holding.changes=[...(today?changes.slice(0,-1):changes),change];
+    } else value.holding.changes=old.changes;
   } else {
     value.holding.trackedSince=localDayKey();
   }

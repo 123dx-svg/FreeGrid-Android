@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import Sheet from "./Sheet.svelte";
+  import { localDayKey } from "../currency";
   import { store, saveStatus, saveHolding, removeAssetItem, updateAssetItem } from "../store.svelte";
   import { market, lookupSecurity } from "../market.svelte";
   import { fxState, refreshDailyFxRates } from "../fx.svelte";
@@ -14,6 +15,9 @@
   const inputNumber = (n:number)=>n.toLocaleString("en-US",{maximumFractionDigits:8,useGrouping:false});
   let shares = $state(old ? inputNumber(old.shares) : "");
   let cost = $state(old?.cost ? inputNumber(old.cost) : "");
+  const lastChange = old?.changes?.at(-1);
+  const todayChange = lastChange?.day===localDayKey() ? lastChange : undefined;
+  let recurring = $state(!!todayChange?.recurring);
   let confirmRemove = $state(false);
   let err = $state("");
   let busy = $state(false);
@@ -27,6 +31,7 @@
   });
   const s = $derived(quote && instrument(quote.code,quote.kind));
   const units = $derived(shareAmount(shares));
+  const increasing = $derived(!!old && !!units && units>(todayChange?.before??old.shares));
   const price = $derived(cost.trim() ? shareAmount(cost) : undefined);
   const candidate = $derived(quote && units && price!==null ? {
     code:quote.code,kind:quote.kind,label:quote.label,price:quote.price,previous:quote.previous,
@@ -60,7 +65,7 @@
   function save(){
     if (!candidate || !value || duplicate || !s) return;
     const name = original?.name || s.code+" · "+(candidate.label || s.name);
-    if (saveHolding(id,candidate,fxState.rates,name)) onClose();
+    if (saveHolding(id,candidate,fxState.rates,name,increasing ? recurring : undefined)) onClose();
     else err=saveStatus.error || "保存失败，请检查估值和持仓";
   }
   function stop(){
@@ -108,6 +113,9 @@
             <input class="fg-input" aria-label="每股成本" inputmode="decimal" placeholder={s.currency==="USD"?"US$":"¥"} bind:value={cost}/>
           </label>
         </div>
+        {#if increasing}
+          <label class="recurring"><input type="checkbox" bind:checked={recurring}/>今日增持属于定投</label>
+        {/if}
         <div class="estimate">折合市值<strong>{value ? value.amount===0 ? "不足 ¥0.01" : "¥"+value.amount.toLocaleString("zh-CN",{maximumFractionDigits:2}) : "—"}</strong></div>
         {#if original && !old}
           <small>替换「{original.name || original.type}」的手动估值，现金不变。</small>
@@ -153,6 +161,8 @@
   .inputs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
   .inputs input {margin-top:6px;font-size:19px}
   button.change:not(.fg-btn) {text-align:left;color:var(--sky-deep);padding:0;margin:-8px 0}
+  .recurring {display:flex;align-items:center;gap:8px;font-size:14px;min-height:38px;cursor:pointer}
+  .recurring input {width:18px;height:18px;accent-color:var(--sky-deep)}
   .actions button {flex:1;min-width:0}
   .warn {color:var(--flame)!important}
 </style>

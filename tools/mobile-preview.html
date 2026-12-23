@@ -24,6 +24,7 @@
     <p><label>账本
       <select id="book">
         <option value="invest">五笔模拟持仓 · 联网估值</option>
+        <option value="year">年度回看 · 两年模拟流水</option>
         <option value="sample">模拟流水 · 独立体验</option>
         <option value="local">我的预览账本</option>
       </select>
@@ -73,6 +74,10 @@
   const sample = sampleLedger()
   const sky = document.querySelector('#sky')
   function setSky() {
+    if (book.value === 'year') {
+      document.querySelector('#tip').textContent = '点击画面或按左右方向键翻页。分享可下载本页或导出全片。'
+      return
+    }
     document.querySelector('#replay').hidden = sky.value !== 'orbit'
     const demo = book.value !== 'local'
     document.querySelector('#tip').textContent = demo && sky.value === 'orbit'
@@ -97,18 +102,19 @@
   }
   function loadBook() {
     const demo = book.value !== 'local'
-    document.querySelector('#animation').hidden = !demo
+    const annual = book.value === "year"
+    document.querySelector('#animation').hidden = !demo || annual
     const view = new URLSearchParams(location.search).get('view')
-    app.src = book.value === 'invest' ? '/tools/sample-preview.html?invest' + (['assets','history','check'].includes(view) ? '&view='+view : '') : demo ? '/tools/sample-preview.html' : '/'
-    document.querySelector('#download').hidden = book.value === 'invest'
-    document.querySelector('#about').textContent = book.value === 'invest'
+    app.src = annual ? '/tools/sample-preview.html?annual' : book.value === 'invest' ? '/tools/sample-preview.html?invest' + (['assets','history','check'].includes(view) ? '&view='+view : '') : demo ? '/tools/sample-preview.html' : '/'
+    document.querySelector('#download').hidden = annual || book.value === 'invest'
+    document.querySelector('#about').textContent = annual ? '这是两年的虚构账本，退出回看后可在财务报告切换年份。' : book.value === 'invest'
       ? '股数和成本为模拟数据，仅保存在本标签页。点击资产配置图或右侧分类，即可查看对应明细。'
       : demo
       ? '已准备 ' + (sample.expenses.length + sample.incomes.length) + ' 笔模拟收支。体验修改仅保留在本标签页，与个人预览和手机账本隔离。'
       : '当前使用此浏览器保存的独立预览账本。首次记账无需填写余额。'
   }
   const initial = new URLSearchParams(location.search).get('book')
-  book.value = ['local','sample'].includes(initial) ? initial : 'invest'
+  book.value = ['local','sample','year'].includes(initial) ? initial : 'invest'
   book.onchange = loadBook
   document.querySelector('#download').onclick = () => {
     const link = document.createElement('a')
@@ -120,6 +126,14 @@
   fit()
   loadBook()
   window.addEventListener('resize', fit)
+  window.addEventListener('keydown',e=>{
+    if (book.value!=='year' || e.target!==document.body || !['ArrowLeft','ArrowRight'].includes(e.key)) return
+    const deck=app.contentDocument.querySelector('dialog[open] .deck')
+    if (deck) {
+      e.preventDefault()
+      app.contentWindow.dispatchEvent(new KeyboardEvent('keydown',{key:e.key}))
+    }
+  })
   size.onchange = fit
   document.querySelector('#reload').onclick = () => app.contentWindow.location.reload()
 </script>

@@ -17,7 +17,7 @@
   import { chat, fmtCost } from "./ai/llm";
   import { annualMessages } from "./ai/prompts";
   import PeriodPicker from "./components/PeriodPicker.svelte";
-  import { featuredYear } from "./year-film";
+  import { featuredYear } from "./year-review";
   import YearFilm from "./components/YearFilm.svelte";
   import FlowRing from "./components/FlowRing.svelte";
   import { flowSlices, monthId, monthSummary, type FlowKind, type FlowView } from "./flow-summary";
@@ -601,7 +601,7 @@
   </header>
 
   {#if recapYear && years.includes(recapYear)}
-    <button class="recap" onclick={() => openRecap(recapYear!)}>▶　{recapYear} 跨年回看 · 16 秒</button>
+    <button class="recap" onclick={() => openRecap(recapYear!)}>{recapYear} 跨年回看　→</button>
   {/if}
 
   <section class="vault-card month-summary">
@@ -755,7 +755,7 @@
         hint={reached(3) ? "" : "季度报告 · 3 级解锁"} />
     </div>
     {#if typeof reportScope === "number" && (report.expenseCount || report.incomeCount)}
-      <button class="recap" onclick={() => showFilm=true}>▶　{reportScope} 年度回看 · 16 秒</button>
+      <button class="recap" onclick={() => showFilm=true}>{reportScope} 年度回看　→</button>
     {/if}
     {#if awaitingSettlement}
       <section class="ov">

@@ -58,7 +58,7 @@ export type Quote = {
 export type Holding = Quote & {
   shares:number;
   cost?:number;
-  changes?:{day:string;before:number}[];
+  changes?:{day:string;before:number;recurring?:boolean}[]; // 仅本人确认的定投增持
   // 首次录入日期只用于决定是否提示，不能代替券商的买入日期。
   trackedSince?:string;
   dividendReminders?:Record<string,"ignore"|"show">; // 每个除息日单独处理
@@ -85,7 +85,7 @@ export function validHolding(h:Holding) {
   if (reminders!==undefined && (!reminders || typeof reminders!=="object" || Array.isArray(reminders) ||
       !Object.entries(reminders).every(([day,mode])=>validTime(day+" 00:00:00") && (mode==="show" || mode==="ignore")))) return false;
   if (h.changes !== undefined && (!Array.isArray(h.changes) || !h.changes.every((c,i,list)=>
-    c && validTime(c.day+" 00:00:00") && positive(c.before) && (!i || c.day>list[i-1].day)))) return false;
+    c && validTime(c.day+" 00:00:00") && positive(c.before) && (c.recurring===undefined || typeof c.recurring==="boolean") && (!i || c.day>list[i-1].day)))) return false;
   return positive(h.price) && positive(h.previous)
     && validTime(h.asOf) && positive(h.shares) && (h.cost === undefined || positive(h.cost))
     && Number.isSafeInteger(Math.round(h.shares * Math.max(h.cost ?? 0, h.price, h.previous)*100));

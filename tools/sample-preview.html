@@ -5,17 +5,19 @@
 <title>自由日记 · 模拟账本</title>
 <div id="app"></div>
 <script type="module">
-  import { sampleLedger } from "./sample-ledger.mjs";
+  import { sampleLedger, annualSample } from "./sample-ledger.mjs";
   // 仅这个开发预览文档的存储指向标签页会话，不改 App 的持久化键或主页面。
   const invest = new URLSearchParams(location.search).has("invest");
-  const db = invest ? {
-    getItem:key=>sessionStorage.getItem("preview-invest:"+key),
-    setItem:(key,value)=>sessionStorage.setItem("preview-invest:"+key,value),
-    removeItem:key=>sessionStorage.removeItem("preview-invest:"+key)
+  const annual = new URLSearchParams(location.search).has("annual");
+  const prefix=annual?"preview-annual-moments:":"preview-invest:";
+  const db = invest || annual ? {
+    getItem:key=>sessionStorage.getItem(prefix+key),
+    setItem:(key,value)=>sessionStorage.setItem(prefix+key,value),
+    removeItem:key=>sessionStorage.removeItem(prefix+key)
   } : sessionStorage;
   Object.defineProperty(window, "localStorage", { value: db });
   if (!db.getItem("freegrid-data-v1")) {
-    const sample=sampleLedger();
+    const sample=annual?annualSample():sampleLedger();
     if (invest) {
       const { securities, valuation }=await import("/src/lib/holdings.ts");
       // 仅作离线启动快照。份额和成本为虚构示例，打开后由实际行情更新。
@@ -40,11 +42,31 @@
     initStore();
     if (!result.ok || !importBackup(result.backup)) throw Error("模拟账本初始化失败");
   }
+  if (annual) {
+    // 演示使用模拟年份的持仓快照，避免初始化时请求实时行情覆盖示例。
+    const { market } = await import("/src/lib/market.svelte.ts");
+    market.lastAttempt=Date.now();
+  }
   const { settings } = await import("/src/lib/settings.svelte.ts");
   settings.dashboardSky = "orbit";
   const view = new URLSearchParams(location.search).get("view");
   if (invest) settings.startTab = ["assets","history","check"].includes(view) ? view : "dashboard";
+  if (annual) settings.startTab = "history";
   window.previewSky = (sky) => { settings.dashboardSky = sky; };
   await import("/src/main.ts");
+  if (annual) {
+    // 只在模拟预览页直达回顾，生产 App 的启动路径不变。
+    const waitFor = selector => new Promise(resolve=>{
+      const check=()=>{
+        const el=document.querySelector(selector);
+        if (el) {observer.disconnect();resolve(el)}
+      };
+      const observer=new MutationObserver(check);
+      observer.observe(document.getElementById("app"),{childList:true,subtree:true});
+      check();
+    });
+    (await waitFor(".report-btn")).click();
+    (await waitFor(".sheet .recap")).click();
+  }
 </script>
 </html>
