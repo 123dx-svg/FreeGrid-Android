@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  saveHolding, applyQuotes, updateAssetItem, revalueForeignAssetItems,
+  saveHolding, setDividendReminders, applyQuotes, updateAssetItem, revalueForeignAssetItems,
   store, initStore, clearAll, updateBucket, addExpense, addIncome, updateTransaction,
   deleteTransaction, addAssetItem, addLiabilityItem, addPassiveSource, exportJSONStringForYear,
   exportJSONString, importBackup, mergeBackup, previewMerge, replaceTransactions, saveStatus,
@@ -11,6 +11,7 @@ import { forecasts, dividendEntry, passiveReceipts, sameDividend } from "./divid
 import { monthlyReview } from "./monthly-review";
 import { deriveDashboard } from "./derive";
 import { buildAnnualReport } from "./annual";
+import { featuredYear, yearFilm } from "./year-film";
 import { parseImport } from "./import-adapters";
 import { buildFullBackup, parseFullBackup, restoreFullBackup } from "./backup-full";
 import { localFileOnly, validLedger, canRestoreLedger } from "./ledger-validation";
@@ -35,8 +36,70 @@ beforeEach(() => {
   clearAll();
 });
 
+describe("年度回看", () => {
+  it("跨年快捷入口按本地日期切换，并在第一周保留去年", () => {
+    expect(featuredYear(new Date(2026,11,30))).toBeNull();
+    expect(featuredYear(new Date(2026,11,31))).toBe(2026);
+    expect(featuredYear(new Date(2027,0,7))).toBe(2026);
+    expect(featuredYear(new Date(2027,0,8))).toBeNull();
+  });
+  it("只统计当年实际入账数据，默认画面不含金额、来源或备注", () => {
+    const reel = (show=false) => yearFilm(buildAnnualReport(store,2026),show);
+    expect(reel()).toBeNull();
+    pay(25);
+    pay(300,new Date(2025,1,1));
+    expect(JSON.stringify(reel())).not.toMatch(/Infinity|NaN/);
+    addIncome(100,"私人来源",true,"不要展示",now,now);
+    expect(reel()?.scenes[0][2]).toBe("2 笔记录");
+    expect(reel()?.scenes[2][2]).toBe("75%");
+    expect(reel()?.scenes[3][2]).toBe("100%");
+    expect(JSON.stringify(reel())).not.toMatch(/¥|私人来源|不要展示/);
+    expect(JSON.stringify(reel(true))).toContain("¥75");
+    expect(JSON.stringify(reel(true))).not.toMatch(/私人来源|不要展示/);
+    expect(yearFilm(buildAnnualReport(store,"all"),false)).toBeNull();
+    expect(yearFilm(buildAnnualReport(store,{y:2026,q:4}),false)).toBeNull();
+  });
+});
+
 describe("自选持仓和分红",()=>{
   const rates={USD:7,HKD:.9};
+  const stock = {code:"SGOV",shares:5,price:100,previous:100,asOf:"2026-12-23 16:00:00"};
+  const payouts = {SGOV:["05","16","23","27"].map(day => ({
+    code:"SGOV", currency:"USD" as const, ex:"2026-12-"+day, pay:"2026-12-"+day, perShare:.3
+  }))};
+  const visible = () => forecasts([store.assets.assetItems[0].holding!], payouts, store.incomes, "2026-12-23");
+  it("新持仓从录入次日提醒，手动恢复后调仓、重启和导入仍有效", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(now);
+      saveHolding(null, stock, rates, "SGOV");
+      expect(visible().map(x=>x.ex)).toEqual(["2026-12-27"]);
+      expect(setDividendReminders([payouts.SGOV[1]], true)).toBe(true);
+      saveHolding(store.assets.assetItems[0].id, {...stock,shares:8}, rates, "SGOV");
+      initStore();
+      const backup = JSON.parse(exportJSONString());
+      clearAll();
+      expect(importBackup(backup)).toBe(true);
+      expect(visible().map(x=>x.ex)).toEqual(["2026-12-16","2026-12-27"]);
+      expect(visible()[0].shares).toBe(5);
+      setDividendReminders([payouts.SGOV[1]],false);
+      expect(visible()).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+  it("旧版持仓忽略三笔已到期，不影响下一笔、现金和被动收入", () => {
+    updateBucket("cash", 500);
+    saveHolding(null, stock, rates, "SGOV");
+    delete store.assets.assetItems[0].holding!.trackedSince;
+    const due = visible().filter(x=>x.due);
+    expect(due).toHaveLength(3);
+    expect(setDividendReminders(due,false)).toBe(true);
+    initStore();
+    expect(visible().map(x=>x.ex)).toEqual(["2026-12-27"]);
+    setDividendReminders([due[0]],true);
+    expect(visible()).toHaveLength(2);
+    expect(store.assets.cash).toBe(500);
+    expect(store.incomes).toHaveLength(0);
+  });
   it("分红确认只增加一次现金，改备注、重启、导入、再合并后仍识别同一派息",()=>{
     updateBucket("cash",500);
     const h={code:"SGOV",shares:5,price:100,previous:100,asOf:"2026-12-23 16:00:00"};

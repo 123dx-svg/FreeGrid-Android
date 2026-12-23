@@ -2,15 +2,16 @@
   import { untrack } from "svelte";
   import DividendSheet from "./DividendSheet.svelte";
   import { payouts, refreshPayouts } from "../payouts.svelte";
-  import { forecasts, passiveReceipts } from "../dividends";
+  import { dividendSchedule, passiveReceipts } from "../dividends";
   import { signed } from "../holdings";
   import { store } from "../store.svelte";
 
-  let { remindersOnly=false }:{ remindersOnly?:boolean }=$props();
-  let open=$state(false);
+  let { remindersOnly=false,open=$bindable(false) }:{ remindersOnly?:boolean;open?:boolean }=$props();
   let receipt=$state("");
   const positions=$derived(store.assets.assetItems.filter(a=>a.holding));
-  const rows=$derived(forecasts(positions.map(a=>a.holding!),payouts.rows,store.incomes,payouts.today));
+  const schedule=$derived(dividendSchedule(positions.map(a=>a.holding!),payouts.rows,store.incomes,payouts.today));
+  const rows=$derived(schedule.filter(p=>!p.hidden));
+  const hidden=$derived(schedule.filter(p=>p.hidden));
   const due=$derived(rows.filter(p=>p.due).length);
   const missingFeed=$derived(positions.some(a=>payouts.unavailable[a.holding!.code]));
   const received=$derived(passiveReceipts(store.incomes).yearDividends);
@@ -33,7 +34,7 @@
   </button>
 {/if}
 {#if open}
-  <DividendSheet {rows} {missingFeed} {received} onClose={()=>open=false} onSaved={(code,amount)=>{
+  <DividendSheet {rows} {hidden} {missingFeed} {received} onClose={()=>open=false} onSaved={(code,amount)=>{
     receipt=code+" 分红 "+signed(amount)+"，已计入被动收入";
     open=false;
   }}/>

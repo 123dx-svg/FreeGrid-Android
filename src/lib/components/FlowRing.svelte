@@ -2,7 +2,8 @@
   import ChartComet from "./ChartComet.svelte";
   import type { FlowKind, FlowSlice } from "../flow-summary";
 
-  let { slices, kind, active, onSelect }: {
+  let { slices, kind, active, onSelect, periodText = "这个月" }: {
+    periodText?: string;
     slices: FlowSlice[];
     kind: FlowKind;
     active: FlowSlice | undefined;
@@ -67,7 +68,7 @@
         <i style:background={palette[i]}></i><span>{s.label}</span><b class="num">{percent(s.fraction)}</b>
       </button>
     {:else}
-      <p>这个月暂无{label}</p>
+      <p>{periodText}暂无{label}</p>
     {/each}
   </div>
 </div>

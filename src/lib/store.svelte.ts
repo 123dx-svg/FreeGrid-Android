@@ -511,14 +511,38 @@ export function saveHolding(id:string | null, data:Holding, rates:CnyRates|null,
   if (old && old.code===data.code) {
     // 同一天多次调仓只保存第一次修改前的股数。除息日当天增持不参与本次分红。
     const day=localDayKey();
+    value.holding.trackedSince=old.trackedSince;
+    value.holding.dividendReminders=old.dividendReminders;
     const changes=old.changes ?? [];
     value.holding.changes=old.shares!==data.shares && !changes.some(c=>c.day>=day)
       ? [...changes,{day,before:old.shares}] : old.changes;
+  } else {
+    value.holding.trackedSince=localDayKey();
   }
   if (current) Object.assign(current,value,{name});
   else store.assets.assetItems.push({...value,id:nid(),name,rate:0});
   recomputeAssetTotals();
   return touch();
+}
+
+// 仅保存提醒偏好。使用不可变替换，写入失败时可回滚，不影响余额、流水或估值时间。
+export function setDividendReminders(events: {code:string;ex:string}[], enabled:boolean) {
+  let changed=false;
+  for (const item of store.assets.assetItems) {
+    const h=item.holding;
+    if (!h) continue;
+    const matches=events.filter(p=>p.code===h.code);
+    if (!matches.length) continue;
+    const next={...h.dividendReminders};
+    for (const {ex} of matches) {
+      const defaultEnabled=!h.trackedSince || ex>h.trackedSince;
+      if (enabled===defaultEnabled) delete next[ex];
+      else next[ex]=enabled ? "show":"ignore";
+    }
+    h.dividendReminders=Object.keys(next).length ? next : undefined;
+    changed=true;
+  }
+  return changed && persist();
 }
 
 export function applyQuotes(quotes:Quote[],rates:CnyRates|null) {

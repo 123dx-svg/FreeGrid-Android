@@ -47,7 +47,7 @@
 - **release keystore** 使用 `%USERPROFILE%\.android\freegrid-release-2026\freegrid-release.jks`，别名 `freegrid`。同目录保存 `keystore.properties`，本地构建用副本位于 `android/keystore.properties`，均不入库。新证书 SHA-256 为 `747c8e50896309a3afc7c61dd84813d0924e03ded1ebb27c2272e90d5cef0c3e`。
 - **发布通道** 使用 `android-2026-v版本号` 标签并勾选 GitHub Pre-release，禁止设为 Latest，避免旧签名用户收到不兼容的升级提示。
 - **铁律 1**：`freegrid-release.jks` + `keystore.properties` **必须异地备份**。丢了 = 所有老用户永远无法再升级。
-- **铁律 2**：每次发布 **`versionCode` 必须 +1**（在 `android/app/build.gradle`）。当前已到 101（v2.78，2026 签名）。
+- **铁律 2**：每次发布 **`versionCode` 必须 +1**（在 `android/app/build.gradle`）。当前已到 102（v2.79，2026 签名）。
 - **铁律 3**：**debug 签名与 release 签名互不兼容**。给用户/装真机**永远用 release 版**（`build-release.bat`）。debug↔release 互切必须卸载=丢数据。
 - **铁律 4**：同签名升级用 `adb install -r <release-apk>`（不卸载，保数据）。✅ 已实测 vc2→vc3 数据保留。
 - 用户的**小米 14 Pro 从第一次就装 release 版**，否则将来切 release 要卸载丢数据。

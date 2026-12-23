@@ -3,6 +3,7 @@
   import { cubicOut } from "svelte/easing";
   const motion = () => ({duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 260, easing:cubicOut});
   let sourcesOpen = $state(false);
+  let dividendsOpen = $state(false);
   import { passiveReceipts } from "./dividends";
   import { deriveDashboard } from "./derive";
   import AssetAllocation from "./components/AssetAllocation.svelte";
@@ -386,9 +387,13 @@
 
         <div class="received">
           <span>本月到账<strong>{yuan(receipts.actual)}</strong></span>
-          <span>其中分红<strong>{yuan(receipts.dividends)}</strong></span>
+          {#if assetItems.some(it=>it.holding)}
+            <button class="dividend-total" onclick={()=>dividendsOpen=true}>其中分红 ›<strong>{yuan(receipts.dividends)}</strong></button>
+          {:else}
+            <span>其中分红<strong>{yuan(receipts.dividends)}</strong></span>
+          {/if}
         </div>
-        <DividendNotice remindersOnly/>
+        <DividendNotice remindersOnly bind:open={dividendsOpen}/>
         {#if passiveSources.length}
           <button class="sources" aria-expanded={sourcesOpen} onclick={() => sourcesOpen = !sourcesOpen}>
             固定月入 {yuan(passiveSources.reduce((s,p)=>s+p.monthlyAmount,0))}
@@ -691,6 +696,7 @@
     font-family: var(--font-mono);
   }
   .received {display:flex;gap:10px;justify-content:space-between;padding:12px 0 0;font-size:13px;color:var(--ink-muted)}
+  .dividend-total {font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:right}
   .received span:last-child {text-align:right}
   .received strong {display:block;font-size:19px;font-weight:500;color:var(--moss);margin-top:5px;overflow-wrap:anywhere}
   .passive-head strong {font-size:16px;font-weight:500}

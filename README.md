@@ -2,12 +2,18 @@
 
 把现金、资产、负债和日常收支放在一起，估算按现在的生活开销，还能自由生活多少天。
 
-**Android v2.78 · 版本号 101**　[迁移版发布页](https://github.com/123dx-svg/FreeGrid-Android/releases/tag/android-2026-v2.78) · [版本记录](CHANGELOG.md) · [完整迁移指南](docs/android-updates.md)
+**Android v2.79 · 版本号 102**　[下载 Android 版](https://github.com/123dx-svg/FreeGrid-Android/releases/tag/android-2026-v2.79) · [版本记录](CHANGELOG.md) · [完整迁移指南](docs/android-updates.md)
 
 > [!WARNING]
 > **v2.77 及更早用户请先备份，暂时不要卸载。** 新版保留包名，但更换了签名，旧版无法直接覆盖安装。请先在旧版「自检 → 设置 → 数据 · 备份与导入 → 完整备份 · 换机迁移」导出全部数据，把 `freegrid-full-*.json` 保存在应用外并核实可用，再按[迁移步骤](docs/android-updates.md)操作。AI 密钥需单独保管。
 
-首次安装可从[迁移版发布页](https://github.com/123dx-svg/FreeGrid-Android/releases/tag/android-2026-v2.78)下载 `FreeGrid-Android-v2.78-migration.apk`。GitHub 的 **Pre-release** 标志用于隔离新旧签名通道。**Latest** 保留给旧版。安装 v2.78 后，从「自检 → 软件更新」检查同签名更新。
+**v2.78 用户可直接覆盖升级**，打开「自检 → 软件更新」，无需卸载或重新导入。首次安装可从[发布页](https://github.com/123dx-svg/FreeGrid-Android/releases/tag/android-2026-v2.79)下载 `FreeGrid-Android-v2.79.apk`。GitHub 的 **Pre-release** 标志用于隔离新旧签名通道。**Latest** 保留给旧版。
+
+## v2.79 更新
+
+- **分红提醒**　可以逐笔忽略，也能一次忽略所有持仓已到期的提醒。误操作可撤销，或从「资产 → 被动收入 → 其中分红」恢复。忽略不会产生收入。新持仓默认收起录入当天及此前已除息的分红。
+- **财务报告**　展开「收支构成」，点扇区或图例查看所选周期的明细，再点取消。
+- **年度回看**　在「流水 → 财务报告」选择有记录的年份，生成 16 秒竖屏短片。12 月 31 日至次年 1 月 7 日，流水页也会显示快捷入口。短片在本机生成，默认隐藏金额，保留笔数、月份和比例。支持的设备可导出 MP4 或 WebM，其余设备可预览。
 
 ## 四个页面
 

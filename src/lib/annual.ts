@@ -98,7 +98,7 @@ const GROWTH = new Set(["成长投资"]);
 
 const sum = (xs: number[]) => xs.reduce((s, v) => s + v, 0);
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
-const inScope = (d: Date, scope: Scope) => {
+export const inScope = (d: Date, scope: Scope) => {
   if (scope === "all") return true;
   if (typeof scope === "number") return d.getFullYear() === scope;
   return d.getFullYear() === scope.y && Math.floor(d.getMonth() / 3) + 1 === scope.q;

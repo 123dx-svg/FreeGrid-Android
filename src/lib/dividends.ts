@@ -3,7 +3,7 @@ import { convertToCny, localDayKey, type CnyRates } from "./currency";
 import { instrument, type Holding } from "./holdings";
 import { validPayout, type Payout } from "./payout-feed";
 
-export function forecasts(holdings:Holding[], feed:Record<string,Payout[]>, incomes:Income[], today:string) {
+export function dividendSchedule(holdings:Holding[], feed:Record<string,Payout[]>, incomes:Income[], today:string) {
   const start=new Date(Date.parse(today)-29*86400000).toISOString().slice(0,10);
   const seen=new Set(incomes.map(i=>i.dividendId));
   const result=[];
@@ -17,14 +17,17 @@ export function forecasts(holdings:Holding[], feed:Record<string,Payout[]>, inco
       const gross=Number((shares*p.perShare).toFixed(8));
       if (!Number.isSafeInteger(Math.round(gross*100)) || gross<=0) continue;
       seen.add(id);
-      result.push({...p,id,shares,gross,due:p.pay<=today});
+      const choice=h.dividendReminders?.[p.ex];
+      const hidden=choice==="ignore" || (!choice && !!h.trackedSince && p.ex<=h.trackedSince);
+      result.push({...p,id,shares,gross,due:p.pay<=today,hidden});
     }
   }
   return result.sort((a,b)=>a.due===b.due ? (a.due?b.pay.localeCompare(a.pay):a.pay.localeCompare(b.pay)) : a.due?-1:1);
 }
-export type Forecast=ReturnType<typeof forecasts>[number];
-
-
+export type Forecast=ReturnType<typeof dividendSchedule>[number];
+export function forecasts(...args:Parameters<typeof dividendSchedule>) {
+  return dividendSchedule(...args).filter(row=>!row.hidden);
+}
 
 export function dividendEntry(code:string, text:string, currency:"CNY"|"USD", day:string, rates:CnyRates|null, now=new Date()) {
   const target=instrument(code);

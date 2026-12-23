@@ -9,7 +9,7 @@
   import SpendingCalendar from "./components/SpendingCalendar.svelte";
   import AiSettings from "./components/AiSettings.svelte";
   import { reached } from "./level.svelte";
-  import { buildAnnualReport, availableYears, type Scope, type Quarter, type Slice } from "./annual";
+  import { buildAnnualReport, inScope, availableYears, type Scope, type Quarter, type Slice } from "./annual";
   import { deriveDashboard } from "./derive";
   import { assetTypeColor, liabilityTypeColor } from "./categoryColors";
   import { markBadgeEvent } from "./achievements.svelte";
@@ -17,6 +17,8 @@
   import { chat, fmtCost } from "./ai/llm";
   import { annualMessages } from "./ai/prompts";
   import PeriodPicker from "./components/PeriodPicker.svelte";
+  import { featuredYear } from "./year-film";
+  import YearFilm from "./components/YearFilm.svelte";
   import FlowRing from "./components/FlowRing.svelte";
   import { flowSlices, monthId, monthSummary, type FlowKind, type FlowView } from "./flow-summary";
   import { monthlyReview } from "./monthly-review";
@@ -336,16 +338,43 @@
     }
     return list;
   });
+  let reportKind = $state<FlowKind>("expense");
+  let reportSelected = $state<string | null>(null);
+  let reportLimit = $state(10);
+  const reportRows = $derived(allTx.filter(t => inScope(t.date, reportScope)));
+  const reportSlices = $derived(flowSlices(reportRows, reportKind));
+  const reportActive = $derived(reportSlices.find(s => s.key === reportSelected));
+  const matchingRows = $derived.by(() => {
+    if (!reportActive) return [];
+    const names = new Set(reportActive.names);
+    return reportRows.filter(t => t.kind === reportKind && names.has(t.name))
+      .sort((a,b) => +b.date - +a.date || +b.createdAt - +a.createdAt);
+  });
+  function pickReport(key: string | null) {
+    reportSelected = reportSelected === key ? null : key;
+    reportLimit = 10;
+  }
+  function resetReport(kind: FlowKind = report.cost || !report.revenue ? "expense" : "income") {
+    reportKind = kind;
+    pickReport(null);
+  }
   function choosePeriod(value:string) {
     const [y,q] = value.split("-");
     userScope = y === "all" ? "all" : Number(y);
     reportPeriod = q ? "quarter" : "year";
     if (q) reportQuarter = Number(q) as Quarter;
+    resetReport();
     reportTab = "data";
     advOpen = false;
   }
 
   let showReport = $state(false);
+  let showFilm = $state(false);
+  const recapYear = featuredYear(today);
+  function openRecap(year: number) {
+    choosePeriod(String(year));
+    showFilm=true;
+  }
   let countedReport = $state(false);
   $effect(() => {
     if (showReport && !countedReport && !awaitingSettlement && (report.cost || report.revenue)) {
@@ -359,6 +388,7 @@
   function openReport() {
     const year = Math.floor(period / 12);
     userScope = years.includes(year) ? year : null;
+    resetReport();
     countedReport = false;
     showReport = true;
   }
@@ -513,6 +543,42 @@
   ]);
 </script>
 
+{#snippet flowSwitch(selected: FlowKind, income: number, expense: number, choose: (k: FlowKind) => void)}
+  <div class="switcher" class:right={selected === "income"} role="group" aria-label="收支分类">
+    {#each ["expense", "income"] as kind}
+      {@const incoming = kind === "income"}
+      <button aria-pressed={selected === kind} onclick={() => choose(incoming ? "income" : "expense")}>
+        <span>{incoming ? "收入" : "支出"}</span>
+        <strong class="num">¥{money(incoming ? income : expense)}</strong>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet reportBreakdown()}
+  <details class="breakdown report-flow">
+    <summary>收支构成</summary>
+    {@render flowSwitch(reportKind, report.revenue, report.cost, resetReport)}
+    {#key reportKind}
+      <FlowRing slices={reportSlices} active={reportActive} kind={reportKind} periodText="本期" onSelect={pickReport} />
+    {/key}
+    {#if reportActive}
+      <div class="flow-head"><span>{reportActive.label} · {matchingRows.length} 笔</span>
+        <button class="clear" onclick={() => pickReport(null)}>取消筛选</button>
+      </div>
+      {#each matchingRows.slice(0, reportLimit) as row}
+        <div class="flow-row">
+          <span>{row.name}<small>{fmtDate(row.date)}{row.note ? " · " + row.note : ""}</small></span>
+          <b class="num">{row.kind === "income" ? "+" : "−"}¥{money(row.amount)}</b>
+        </div>
+      {/each}
+      {#if reportLimit < matchingRows.length}
+        <button class="sim-btn" onclick={() => reportLimit += 20}>查看更多 · 还剩 {matchingRows.length - reportLimit} 笔</button>
+      {/if}
+    {/if}
+  </details>
+{/snippet}
+
 <div class="hist">
   <!-- ───── Header ───── -->
   <header class="page-head">
@@ -534,6 +600,10 @@
     </div>
   </header>
 
+  {#if recapYear && years.includes(recapYear)}
+    <button class="recap" onclick={() => openRecap(recapYear!)}>▶　{recapYear} 跨年回看 · 16 秒</button>
+  {/if}
+
   <section class="vault-card month-summary">
     <div class="period">
       <span>{period === currentMonth ? "本月" : ""}结余</span>
@@ -542,15 +612,7 @@
     <div class="balance num" class:negative={month.net < 0} class:long={money(month.net).length > 11}>
       {month.net < 0 ? "−" : ""}¥{money(Math.abs(month.net))}
     </div>
-    <div class="switcher" class:right={view.kind === "income"} role="group" aria-label="收支分类">
-      {#each ["expense", "income"] as kind}
-        {@const income = kind === "income"}
-        <button aria-pressed={view.kind === kind} onclick={() => setKind(income ? "income" : "expense")}>
-          <span>{income ? "收入" : "支出"}</span>
-          <strong class="num">¥{money(income ? month.income : month.expense)}</strong>
-        </button>
-      {/each}
-    </div>
+    {@render flowSwitch(view.kind, month.income, month.expense, setKind)}
     {#key period + view.kind}
       <FlowRing {slices} {active} kind={view.kind} onSelect={selectCategory} />
     {/key}
@@ -692,6 +754,9 @@
         value={String(scope)+(reportPeriod === "quarter" ? "-"+reportQuarter : "")}
         hint={reached(3) ? "" : "季度报告 · 3 级解锁"} />
     </div>
+    {#if typeof reportScope === "number" && (report.expenseCount || report.incomeCount)}
+      <button class="recap" onclick={() => showFilm=true}>▶　{reportScope} 年度回看 · 16 秒</button>
+    {/if}
     {#if awaitingSettlement}
       <section class="ov">
         <p class="rp-await-hint">实时概览 · {reportPeriod === "quarter" ? "季" : "年"}末生成完整报告</p>
@@ -715,18 +780,7 @@
         </div>
 
         <BarChart data={reportMonths} />
-        <details class="breakdown"><summary>收支构成</summary>
-        <div class="ov-donuts">
-          <div class="ov-donut">
-            <p class="ov-sub">钱花在哪</p>
-            <DonutChart slices={report.expenseSlices} centerValue={yuan0(report.cost)} centerLabel="总支出" size={150} />
-          </div>
-          <div class="ov-donut">
-            <p class="ov-sub">钱从哪来</p>
-            <DonutChart slices={report.incomeSlices} centerValue={yuan0(report.revenue)} centerLabel="总收入" size={150} />
-          </div>
-        </div>
-        </details>
+        {@render reportBreakdown()}
         {#if !aiReady("annual")}
           <button class="sim-btn" onclick={() => showAi = true}>配置 AI 报告解读 ›</button>
         {/if}
@@ -786,19 +840,7 @@
               {#if isAllYear}<p class="rp-sec">各年同月合计</p>{/if}
               <BarChart data={reportMonths} />
             </div>
-            <details class="breakdown"><summary>收支构成</summary>
-            <div class="rp-charts">
-              <div class="rp-chart">
-                <p class="rp-sec">钱花在哪</p>
-                <DonutChart slices={report.expenseSlices} centerValue={yuan0(report.cost)} centerLabel="总花销" size={160} />
-              </div>
-              <div class="rp-chart">
-                <p class="rp-sec">钱从哪来</p>
-                <DonutChart slices={report.incomeSlices} centerValue={yuan0(report.revenue)} centerLabel="总收入" size={160} />
-              </div>
-            </div>
-
-            </details>
+            {@render reportBreakdown()}
             <!-- 资产配置 / 负债构成(当前存量快照)-->
             {#if hasAllocation}
               <details class="breakdown"><summary>当前资产与负债</summary>
@@ -907,6 +949,9 @@
     {/if}
   </Sheet>
 
+  {#if showFilm}
+    <YearFilm {report} onClose={() => showFilm=false} />
+  {/if}
   <AiSettings open={showAi} onClose={() => showAi = false} />
 
   <!-- ───── 删除二次确认 ───── -->
@@ -944,6 +989,9 @@
   .period,.disclose,.tools {display:flex;align-items:center}
   .period {justify-content:space-between;color:var(--ink-muted);font-size:14px}
   .report-period {margin-bottom:14px}
+  .recap {display:block;width:100%;font:500 14px var(--font-rounded);color:#ffe3ac;cursor:pointer;
+    border:1px solid #658dbc66;padding:13px;border-radius:16px;margin-bottom:14px;
+    background:radial-gradient(ellipse at 85% 140%,#4f75aa,transparent 60%),linear-gradient(105deg,#151f38,#203355)}
   .disclose svg {flex:none;width:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
   .balance {font-size:clamp(32px,9vw,42px);font-weight:500;line-height:1.2;letter-spacing:-.035em;overflow-wrap:anywhere}
   .balance.long {font-size:27px}
@@ -1441,19 +1489,11 @@
   .kpi-val.expense {
     color: var(--flame);
   }
-  .ov-donuts {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--sp-xl);
-    padding-top: var(--sp-sm);
-    border-top: 1px solid var(--hairline-soft);
-  }
-  .ov-donut {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-sm);
-  }
-  .ov-sub,
+  .flow-row,.flow-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--hairline-soft);font-size:14px}
+  .flow-row span,.flow-head span {overflow-wrap:anywhere;min-width:0}
+  .flow-row small {display:block;color:var(--ink-muted);margin-top:4px}
+  .flow-row b,.flow-head button {flex-shrink:0}
+  .flow-head {color:var(--ink-muted)}
   .rp-sec {
     font-family: var(--font-mono);
     font-size: 11px;
@@ -1832,9 +1872,6 @@
 
     .ov-kpis {
       grid-template-columns: repeat(2, 1fr);
-    }
-    .ov-donuts {
-      grid-template-columns: 1fr;
     }
     .rp-charts {
       grid-template-columns: 1fr;

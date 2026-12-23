@@ -55,7 +55,14 @@ export type Quote = {
   previous:number;
   asOf:string; // 市场当地时间，上海或纽约
 };
-export type Holding = Quote & { shares:number; cost?:number; changes?:{day:string;before:number}[] };
+export type Holding = Quote & {
+  shares:number;
+  cost?:number;
+  changes?:{day:string;before:number}[];
+  // 首次录入日期只用于决定是否提示，不能代替券商的买入日期。
+  trackedSince?:string;
+  dividendReminders?:Record<string,"ignore"|"show">; // 每个除息日单独处理
+};
 const positive = (n:unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
 const cents = (n:number) => Math.round(n*100)/100;
 
@@ -73,6 +80,10 @@ export function validHolding(h:Holding) {
   if (h.kind && h.kind!=="股票" && h.kind!=="ETF") return false;
   if (preset && h.kind!=null && h.kind!==preset.type) return false;
   if (h.label != null && (typeof h.label!=="string" || h.label.length>100)) return false;
+  if (h.trackedSince !== undefined && (typeof h.trackedSince!=="string" || !validTime(h.trackedSince+" 00:00:00"))) return false;
+  const reminders=h.dividendReminders;
+  if (reminders!==undefined && (!reminders || typeof reminders!=="object" || Array.isArray(reminders) ||
+      !Object.entries(reminders).every(([day,mode])=>validTime(day+" 00:00:00") && (mode==="show" || mode==="ignore")))) return false;
   if (h.changes !== undefined && (!Array.isArray(h.changes) || !h.changes.every((c,i,list)=>
     c && validTime(c.day+" 00:00:00") && positive(c.before) && (!i || c.day>list[i-1].day)))) return false;
   return positive(h.price) && positive(h.previous)
