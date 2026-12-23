@@ -34,6 +34,8 @@ export function updateFreedomWidget(vm: DashboardVM, hasData: boolean): void {
   let payload: { state: string; kicker: string; number: string; unit: string; sub: string };
   if (!hasData) {
     payload = { state: "empty", kicker: "FREEDOM", number: "—", unit: "", sub: "打开 App 记一笔" };
+  } else if (!vm.ready) {
+    payload = { state: "empty", kicker: "FREEDOM", number: "—", unit: "", sub: vm.needsExpense ? "记一笔支出后估算" : "请补填当前余额" };
   } else if (isInf) {
     payload = { state: "inf", kicker: "FREEDOM", number: "∞", unit: "", sub: "你已财富自由" };
   } else if (vm.state === "survival") {

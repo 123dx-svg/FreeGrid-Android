@@ -44,15 +44,28 @@
     });
   });
 
+  let selection = $state.raw<MonthlyOps | null>(null);
+  const selected = $derived(data.find(d => d === selection));
+  const money = (amount:number) => "¥" + amount.toLocaleString("zh-CN",{maximumFractionDigits:2});
   const hasData = $derived(data.some((d) => d.income > 0 || d.expense > 0));
 </script>
 
 <div class="bar-wrap">
   <div class="bar-legend">
-    <span class="bl-item"><span class="bl-dot" style="background:{incomeColor}"></span>收入</span>
-    <span class="bl-item"><span class="bl-dot" style="background:{expenseColor}"></span>支出</span>
+    {#if selected}<strong>{selected.month} 月</strong>{/if}
+    <span class="bl-item"><span class="bl-dot" style="background:{incomeColor}"></span>收入{selected ? " " + money(selected.income) : ""}</span>
+    <span class="bl-item"><span class="bl-dot" style="background:{expenseColor}"></span>支出{selected ? " " + money(selected.expense) : ""}</span>
+    {#if !selected && hasData}<span class="help">点按月份查看金额</span>{/if}
   </div>
   <div class="bars" style="height:{height}px" bind:clientWidth={w}>
+    {#if hasData}
+      <div class="months">
+        {#each data as item (item.month)}
+          <button aria-pressed={selected === item} aria-label={item.month+" 月收入 "+money(item.income)+"，支出 "+money(item.expense)}
+            onclick={() => selection = item === selected ? null : item}></button>
+        {/each}
+      </div>
+    {:else}<p>这段时间没有收支记录</p>{/if}
     <svg width={w} {height} role="img" aria-label="月度收入支出柱状图">
       {#if hasData}
         {#each geo as g (g.month)}
@@ -77,7 +90,12 @@
   }
   .bar-legend {
     display: flex;
-    gap: var(--sp-lg);
+    gap: 8px 13px;
+    flex-wrap:wrap;
+    align-items:center;
+    min-height:24px;
+    font-size:13px;
+    font-variant-numeric:tabular-nums;
   }
   .bl-item {
     display: flex;
@@ -92,15 +110,21 @@
     border-radius: 3px;
   }
   .bars {
-    width: 100%;
+    width: 100%;position:relative;
   }
+  .months {position:absolute;inset:0;display:flex}
+  .months button {flex:1;min-width:0;border:none;background:transparent;padding:0;border-radius:8px;cursor:pointer}
+  .months button[aria-pressed=true] {background:color-mix(in srgb,var(--sky) 13%,transparent)}
+  .help,p {color:var(--ink-muted);font-size:12px;margin-left:auto}
+  p {position:absolute;inset:40% 0 auto;text-align:center}
   svg {
+    position:relative;pointer-events:none;
     display: block;
     overflow: visible;
   }
   .m-label {
     font-family: var(--font-mono);
-    font-size: 9px;
-    fill: var(--ink-faint);
+    font-size: 12px;
+    fill: var(--ink-muted);
   }
 </style>

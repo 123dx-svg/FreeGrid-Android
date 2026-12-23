@@ -1,13 +1,14 @@
 <script lang="ts">
   import Sheet from "./Sheet.svelte";
   import DataTools from "./DataTools.svelte";
+  import LevelCard from "./LevelCard.svelte";
   import AiSettings from "./AiSettings.svelte";
   import { aiConfig } from "../ai/config.svelte";
   import { store } from "../store.svelte";
   import { deriveDashboard } from "../derive";
   import { loadFqResult } from "../fq-test";
   import { isTauri, checkForUpdate, installUpdate, updateState } from "../updater.svelte";
-  import { androidUpdateState, checkForAndroidUpdate } from "../android-updater.svelte";
+  import { isAndroid, updatePreview, showAndroidUpdate, updateLabel } from "../android-updater.svelte";
   import { Capacitor } from "@capacitor/core";
   import {
     settings,
@@ -30,7 +31,7 @@
   let view = $state({ profile: false, personal: false, cats: false, data: false, ai: false, appearance: false });
   const skinName = $derived(skinById(settings.skin).name);
 
-  const appVersion = __APP_VERSION__;
+  const appVersion = updatePreview ? __ANDROID_VERSION__ : __APP_VERSION__;
   let nativeVer = $state("");
   if (Capacitor.isNativePlatform()) {
     import("@capacitor/app")
@@ -72,7 +73,7 @@
     { v: "system", l: "跟随系统" }, { v: "dark", l: "深色" }, { v: "light", l: "浅色" },
   ];
   const STARTTAB = [
-    { v: "dashboard", l: "仪表盘" }, { v: "assets", l: "资产" }, { v: "history", l: "流水" }, { v: "check", l: "自检" },
+    { v: "dashboard", l: "首页" }, { v: "assets", l: "资产" }, { v: "history", l: "流水" }, { v: "check", l: "自检" },
   ];
 
   const themeLabel = $derived(THEME.find((t) => t.v === settings.theme)?.l ?? "跟随系统");
@@ -97,7 +98,19 @@
 </script>
 
 <!-- ════════ 顶层:设置列表 ════════ -->
-<Sheet {open} title="设置" {onClose}>
+<Sheet {open} title="个人中心" {onClose}>
+  <LevelCard />
+  <details class="titles">
+    <summary>我的称号</summary>
+    <div class="set-chips">
+      {#each TITLES as t (t.id)}
+        {@const ok = t.badge === "" || isUnlocked(t.badge)}
+        <button class="set-chip title-chip" class:on={settings.title === t.id} aria-pressed={settings.title === t.id} disabled={!ok} onclick={() => (settings.title = t.id)}>
+          {t.name}{#if !ok}<span class="lock-tag">{t.hint}</span>{/if}
+        </button>
+      {/each}
+    </div>
+  </details>
   <div class="setlist">
     <button class="srow" onclick={() => (view.profile = true)}>
       <svg class="srow-ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c0.5-4 4-6 7.5-6s7 2 7.5 6" /></svg>
@@ -108,14 +121,14 @@
 
     <button class="srow" onclick={() => (view.personal = true)}>
       <svg class="srow-ic" viewBox="0 0 24 24"><path d="M4 7h8M16 7h4M4 17h4M12 17h8" /><circle cx="14" cy="7" r="2.3" /><circle cx="8" cy="17" r="2.3" /></svg>
-      <span class="srow-title">APP 个性化</span>
+      <span class="srow-title">个性化</span>
       <span class="srow-val">{themeLabel}</span>
       <span class="srow-chev">›</span>
     </button>
 
     <button class="srow" onclick={() => (view.appearance = true)}>
       <svg class="srow-ic" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-.9-.7-1.4-.7-2.2 0-.7.6-1.2 1.4-1.2H16a5 5 0 0 0 5-5c0-4.4-4-8-9-8Z" /><circle cx="7.5" cy="11" r="1" /><circle cx="12" cy="7.5" r="1" /><circle cx="16.5" cy="11" r="1" /></svg>
-      <span class="srow-title">外观 · 皮肤与称号</span>
+      <span class="srow-title">外观 · 星空与皮肤</span>
       <span class="srow-val">{skinName}</span>
       <span class="srow-chev">›</span>
     </button>
@@ -137,7 +150,7 @@
 
     <button class="srow" onclick={() => (view.ai = true)}>
       <svg class="srow-ic" viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z" /><path d="M9 9h6M9 12h4" /></svg>
-      <span class="srow-title">AI 助手 · 实验</span>
+      <span class="srow-title">AI 与隐私</span>
       <span class="srow-val">{aiConfig.enabled ? "已启用" : "关闭"}</span>
       <span class="srow-chev">›</span>
     </button>
@@ -160,26 +173,16 @@
       {/if}
     {/if}
 
-    {#if Capacitor.getPlatform() === "android"}
-      <button
-        class="about-btn"
-        disabled={androidUpdateState.status === "checking" || androidUpdateState.status === "downloading" || androidUpdateState.status === "installing"}
-        onclick={checkForAndroidUpdate}
-      >
-        {androidUpdateState.status === "checking"
-          ? "检查中…"
-          : androidUpdateState.available
-            ? `发现 v${androidUpdateState.version} · 重新检查`
-            : androidUpdateState.status === "uptodate"
-              ? "已是最新版本 ✓"
-              : "检查更新"}
+    {#if isAndroid || updatePreview}
+      <button class="srow" onclick={showAndroidUpdate}>
+        <svg class="srow-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/></svg>
+        <span class="srow-title">软件更新</span>
+        <span class="srow-val">{updateLabel()}</span>
+        <span class="srow-chev">›</span>
       </button>
-      {#if androidUpdateState.status === "error"}
-        <p class="set-lead" role="status">{androidUpdateState.error}</p>
-      {/if}
     {/if}
 
-    <p class="setlist-foot">账目只存本机 · AI / 外币汇率按需联网</p>
+    <p class="setlist-foot">账目只存本机 · 行情、分红、汇率和 AI 按需联网<br />首页字体 · 阿里巴巴普惠体 2.0 © 阿里巴巴（中国）有限公司</p>
   </div>
 </Sheet>
 
@@ -287,8 +290,8 @@
   </div>
 </Sheet>
 
-<!-- ════════ 子页:APP 个性化 ════════ -->
-<Sheet open={view.personal} title="APP 个性化" onClose={() => (view.personal = false)}>
+<!-- ════════ 子页:个性化 ════════ -->
+<Sheet open={view.personal} title="个性化" onClose={() => (view.personal = false)}>
   <div class="set">
     <div class="set-block">
       <span class="set-label">主题</span>
@@ -309,9 +312,25 @@
   </div>
 </Sheet>
 
-<!-- ════════ 子页:外观 · 皮肤与称号 ════════ -->
-<Sheet open={view.appearance} title="外观 · 皮肤与称号" onClose={() => (view.appearance = false)}>
+<!-- ════════ 子页:外观 · 星空与皮肤 ════════ -->
+<Sheet open={view.appearance} title="外观 · 星空与皮肤" onClose={() => (view.appearance = false)}>
   <div class="set">
+    <div class="set-block">
+      <span class="set-label">首页星空</span>
+      <div class="set-chips">
+        {#each ["orbit", "meteors", "still"] as sky}
+          <button class="set-chip" class:on={settings.dashboardSky === sky} aria-pressed={settings.dashboardSky === sky}
+            onclick={() => (settings.dashboardSky = sky as typeof settings.dashboardSky)}>
+            {sky === "orbit" ? "自由星轨" : sky === "meteors" ? "经典流星" : "静态星空"}
+          </button>
+        {/each}
+      </div>
+      <p class="set-note">{settings.dashboardSky === "orbit" ? "点财富星球打开导航。星环上每个光点对应一个自由格，金色代表资产，蓝色代表现金。" : "回到首页顶部，再点一次「首页」打开星球导航。"}</p>
+    </div>
+    <div class="set-block">
+      <label class="set-label"><input type="checkbox" bind:checked={settings.readable} /> 大字易读</label>
+      <p class="set-note">放大常用文字和按钮，日历里的支出用圆点标记，点日期查看金额。</p>
+    </div>
     <div class="set-block">
       <span class="set-label">皮肤(按经营等级解锁)</span>
       <div class="set-chips">
@@ -325,18 +344,6 @@
         {/each}
       </div>
       <p class="set-note">皮肤只改强调色,深 / 浅主题不变。</p>
-    </div>
-    <div class="set-block">
-      <span class="set-label">称号(按徽章解锁)</span>
-      <div class="set-chips">
-        {#each TITLES as t (t.id)}
-          {@const ok = t.badge === "" || isUnlocked(t.badge)}
-          <button class="set-chip title-chip" class:on={settings.title === t.id} disabled={!ok} onclick={() => (settings.title = t.id)}>
-            {t.name}{#if !ok}<span class="lock-tag">{t.hint}</span>{/if}
-          </button>
-        {/each}
-      </div>
-      <p class="set-note">称号显示在经营年报的等级卡上。</p>
     </div>
   </div>
 </Sheet>
@@ -398,6 +405,9 @@
 <AiSettings open={view.ai} onClose={() => (view.ai = false)} />
 
 <style>
+  .titles {border-bottom:1px solid var(--hairline-soft);padding:0 3px}
+  .titles summary {font-size:15px;padding:15px 0;cursor:pointer}
+  .titles .set-chips {padding-bottom:16px}
   /* ── 顶层设置列表 ── */
   .setlist {
     display: flex;

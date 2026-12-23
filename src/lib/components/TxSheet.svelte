@@ -3,7 +3,7 @@
   // 提交交给父级(onSubmit),父级决定"新增(addExpense/addIncome)"还是"编辑(updateTransaction)"。
   // 内含:金额、分类/来源(CatPicker)、备注、紧凑日期(DateField)、常用模板 + 重复上一笔(仅新增)、存为常用。
   import { store } from "../store.svelte";
-  import { EXPENSE_CATEGORIES, INCOME_SOURCES } from "../models";
+  import { DIVIDEND, EXPENSE_CATEGORIES, INCOME_SOURCES } from "../models";
   import { colorForName } from "../categoryColors";
   import { settings, addCustom, addTemplate, type TxTemplate } from "../settings.svelte";
   import { deriveDashboard } from "../derive";
@@ -22,6 +22,7 @@
     initial,
     onClose,
     onSubmit,
+    onDelete,
   }: {
     open?: boolean;
     kind: "expense" | "income";
@@ -29,6 +30,7 @@
     initial?: Values;
     onClose: () => void;
     onSubmit: (v: Values) => void;
+    onDelete?: () => void;
   } = $props();
 
   const SOURCE_PRESETS = INCOME_SOURCES;
@@ -39,9 +41,15 @@
   let note = $state("");
   let dateTime = $state(new Date());
   let savedTpl = $state(false);
+  let existed = $state(false);
 
   function defaultName() {
     return kind === "expense" ? EXPENSE_CATEGORIES[0] : "";
+  }
+  let hasDraft = $state(false);
+  function closeForm() {
+    hasDraft = mode === "add" && (amount != null || !!note || name !== defaultName());
+    onClose();
   }
   function loadInitial() {
     if (initial) {
@@ -60,11 +68,11 @@
   // 打开那一刻(关→开边沿)载入初值
   let prevOpen = false;
   $effect(() => {
-    if (open && !prevOpen) loadInitial();
+    if (open && !prevOpen && !hasDraft) loadInitial();
     prevOpen = open;
   });
 
-  const valid = $derived((amount ?? 0) > 0 && (kind === "income" ? name.trim().length > 0 : true));
+  const valid = $derived(Number.isFinite(amount) && (amount ?? 0) > 0 && (kind === "income" ? name.trim().length > 0 : true));
 
   // 内联「自由影响」预览用:当前实时聚合(纯派生,记账即时反映)
   const vm = $derived(
@@ -119,7 +127,9 @@
   function saveAsTemplate() {
     const n = name.trim();
     if (!n) return;
+    const count = settings.txTemplates.length;
     addTemplate({ kind, name: n, amount: (amount ?? 0) > 0 ? amount! : null, note: note.trim() });
+    existed = settings.txTemplates.length === count;
     savedTpl = true;
   }
 
@@ -132,18 +142,22 @@
 
   function submit() {
     if (!valid) return;
+    hasDraft = false;
     onSubmit({ amount: amount!, name: name.trim(), note: note.trim(), dateTime });
   }
 </script>
 
-<Sheet {open} {title} {onClose}>
+<Sheet {open} {title} onClose={closeForm}>
+  {#if hasDraft}
+    <button type="button" class="tpl-save" onclick={() => { hasDraft = false; loadInitial(); }}>已恢复未保存的内容 · 清空草稿</button>
+  {/if}
   {#if mode === "add" && (templates.length > 0 || lastTx)}
     <div class="fg-field">
       <span class="fg-label">常用</span>
       <div class="tpl-row">
         {#each templates as t (t.id)}
           <button type="button" class="tpl-chip" onclick={() => applyTemplate(t)}>
-            <span class="tpl-dot" style="background:{colorForName(t.name)}"></span>{t.name}{#if t.amount != null}<span class="tpl-amt num"> ¥{Math.round(t.amount).toLocaleString("en-US")}</span>{/if}
+            <span class="tpl-dot" style="background:{colorForName(t.name)}"></span>{t.name}{#if t.amount != null}<span class="tpl-amt num"> ¥{t.amount.toLocaleString("en-US", { minimumFractionDigits:2, maximumFractionDigits:2 })}</span>{/if}{#if t.note} · {t.note}{/if}
           </button>
         {/each}
         {#if lastTx}
@@ -179,6 +193,7 @@
       addLabel={kind === "expense" ? "分类" : "来源"}
       placeholder={kind === "expense" ? "新分类" : "新来源"}
     />
+    {#if kind==="income" && name===DIVIDEND}<small>填写实际到账金额，这笔收入会计入被动收入。</small>{/if}
   </div>
 
   <div class="fg-field">
@@ -188,23 +203,27 @@
 
   <div class="fg-field">
     <span class="fg-label">日期</span>
-    <WheelDateTime bind:value={dateTime} />
+    <WheelDateTime bind:value={dateTime} originalDate={initial?.dateTime} />
   </div>
 
-  {#if mode === "add"}
+  {#if mode === "add" && vm.ready}
     <FreedomImpact {amount} mode={kind} {vm} />
   {/if}
 
   {#if valid}
     <button type="button" class="tpl-save" class:done={savedTpl} onclick={saveAsTemplate} disabled={savedTpl}>
-      {savedTpl ? "✓ 已存为常用" : "＋ 存为常用"}
+      {savedTpl ? (existed ? "已在常用模板中" : "✓ 已存为常用") : "＋ 存为常用"}
     </button>
   {/if}
 
   <button class="fg-btn" class:flame={kind === "expense"} disabled={!valid} onclick={submit}>{submitLabel}</button>
+  {#if mode === "edit" && onDelete}
+    <button type="button" class="remove" onclick={onDelete}>删除这笔记录</button>
+  {/if}
 </Sheet>
 
 <style>
+  .remove {width:100%;min-height:44px;font:inherit;font-size:14px;border:0;background:none;color:var(--flame);cursor:pointer}
   .tpl-row {
     display: flex;
     flex-wrap: wrap;

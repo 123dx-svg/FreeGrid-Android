@@ -1,3 +1,4 @@
+import { fetchPayouts, payoutUrls } from './src/lib/payout-feed'
 import { defineConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -5,6 +6,8 @@ import { readFileSync } from 'node:fs'
 
 // 单一版本源:桌面与网页都从 src-tauri/tauri.conf.json 读版本号,避免硬编码漂移
 const appVersion = JSON.parse(readFileSync('./src-tauri/tauri.conf.json', 'utf-8')).version
+
+const androidVersion = readFileSync('./android/app/build.gradle','utf-8').match(/^\s*versionName\s+"([^"]+)"/m)?.[1]
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -19,11 +22,38 @@ export default defineConfig(({ mode }) => {
   const isNativeBuild = isTauriBuild || mode === 'android'
 
   return {
+    server: {
+      fs: { deny: ['.env', '.env.*', '*.{crt,pem,jks,keystore,properties}', '**/.git/**', '**/android/**'] },
+    },
     define: {
+      __ANDROID_VERSION__: JSON.stringify(androidVersion ?? ''),
       __APP_VERSION__: JSON.stringify(appVersion),
     },
     plugins: [
       svelte(),
+      {
+        name: 'local-dividends',
+        configureServer(server) {
+          // 预览仅允许查询固定站点的公开证券公告，返回结构化数据。
+          server.middlewares.use('/__dividends', async (req, res) => {
+            const match = /^\/(stock|etf)\/([A-Z0-9.]{1,8})$/.exec(req.url ?? '')
+            const kind = match?.[1] === 'etf' ? 'etf' : 'stock'
+            const code = match?.[2] ?? ''
+            if (req.method !== 'GET' || !payoutUrls(code,kind).length) {
+              res.statusCode = 400
+              return res.end()
+            }
+            const rows = await fetchPayouts(code, kind, async url => {
+              const r = await fetch(url,{signal:AbortSignal.timeout(6500),redirect:'error'})
+              if (!r.ok) throw Error('Unavailable')
+              return r.text()
+            })
+            res.setHeader('Content-Type','application/json')
+            res.setHeader('Cache-Control','no-store')
+            res.end(JSON.stringify(rows))
+          })
+        }
+      },
       // 桌面构建跳过 PWA;网页构建照常注入 service worker
       ...(isNativeBuild
         ? []
@@ -48,6 +78,8 @@ export default defineConfig(({ mode }) => {
                 ],
               },
               workbox: {
+                // 本地普惠体原版 WOFF2 约 5.2 MB，离线时也要能显示首页。
+                maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
                 globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
               },
             }),

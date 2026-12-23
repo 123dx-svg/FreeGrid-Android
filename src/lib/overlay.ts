@@ -20,6 +20,10 @@ export function popOverlay(id: number): void {
   stack = stack.filter((e) => e.id !== id);
 }
 
+export function isTopOverlay(id: number): boolean {
+  return stack[stack.length - 1]?.id === id;
+}
+
 export function overlayCount(): number {
   return stack.length;
 }

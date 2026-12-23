@@ -1,7 +1,7 @@
 apply plugin: 'com.android.application'
 
 // ── 发布签名:从 android/keystore.properties 读取(该文件已 gitignore,口令不入库)──
-// 缺失时(如他人 clone/纯调试)自动回退 debug 签名,不阻断构建。
+// 缺少发布密钥时只生成待签名 APK，debug 构建仍使用默认调试签名。
 def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
 def hasReleaseKeystore = keystorePropertiesFile.exists()
@@ -16,8 +16,8 @@ android {
         applicationId "com.freegrid.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 100
-        versionName "2.77"
+        versionCode 101
+        versionName "2.78"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -37,8 +37,7 @@ android {
     }
     buildTypes {
         release {
-            // 有稳定密钥就用它签名;否则回退 debug 签名(仅本地调试,不可分发给用户)
-            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            if (hasReleaseKeystore) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

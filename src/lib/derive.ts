@@ -19,6 +19,9 @@ import {
 import { netWorth, type Expense, type Income, type PassiveSource, type UserAssets } from "./models";
 
 export interface DashboardVM {
+  needsBalance: boolean;
+  needsExpense: boolean;
+  ready: boolean;
   netWorth: number;
   lockedAssets: number;
   cash: number;
@@ -50,11 +53,15 @@ export function deriveDashboard(
   const totalExp = expenses.reduce((s, e) => s + e.amount, 0);
   const db = dailyBurn(totalExp, td);
   const dp = dailyPassive(passiveSources);
+  const needsBalance = assets.balanceConfirmed === false;
+  const needsExpense = db <= 0;
+  const ready = !needsBalance && !needsExpense;
   const fd = freedomDays(nw, db, dp);
   const grid = gridState(assets.lockedAssets, assets.cash, db, dp, assets.liabilities ?? 0);
   const history = freedomDaysHistory(expenses, incomes, nw, assets.firstRecordDate, dp, 12, now);
 
   return {
+    needsBalance, needsExpense, ready,
     netWorth: nw,
     lockedAssets: assets.lockedAssets,
     cash: assets.cash,
@@ -64,7 +71,7 @@ export function deriveDashboard(
     dailyPassive: dp,
     passiveRatio: passiveRatio(dp, db),
     freedomDays: fd,
-    freedomDaysDisplay: freedomDaysDisplay(fd),
+    freedomDaysDisplay: ready ? freedomDaysDisplay(fd) : '—',
     unit: freedomDaysUnit(fd),
     grid,
     history,
@@ -72,7 +79,7 @@ export function deriveDashboard(
     depleteDate: depleteDate(fd, now),
     totalExpenses: totalExp,
     expenseCount: expenses.length,
-    state: financialState(nw, fd),
+    state: ready ? financialState(nw, fd) : 'normal',
     shortfall: Math.max(0, -nw),
   };
 }

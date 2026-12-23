@@ -1,17 +1,22 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   // 消费日历 —— 月历热力:每日格按当日总支出深浅上色 + 金额;点某天选中(bindable)。可翻月,最多到当月。
   let {
     expenses = [],
+    incomes = [],
     selected = $bindable<Date | null>(null),
-  }: { expenses?: { amount: number; date: Date }[]; selected?: Date | null } = $props();
+    initialMonth,
+  }: { initialMonth?: Date; incomes?: {date: Date}[]; expenses?: { amount: number; date: Date }[]; selected?: Date | null } = $props();
 
   const WD = ["日", "一", "二", "三", "四", "五", "六"];
   const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const now = new Date();
   const today = startOfDay(now);
 
-  let viewYear = $state((selected ?? now).getFullYear());
-  let viewMonth = $state((selected ?? now).getMonth());
+  // 打开后由日历独立翻月，取消选中日期不会跳回原月份。
+  const start = untrack(() => selected ?? initialMonth ?? now);
+  let viewYear = $state(start.getFullYear());
+  let viewMonth = $state(start.getMonth());
 
   // 当前视图月的「每日总支出」
   const dailyTotals = $derived.by(() => {
@@ -24,6 +29,8 @@
     }
     return m;
   });
+  const incomeDays = $derived(new Set(incomes.filter(i => i.date.getFullYear() === viewYear &&
+    i.date.getMonth() === viewMonth).map(i => i.date.getDate())));
   const maxDaily = $derived(Math.max(1, ...dailyTotals.values()));
   const monthTotal = $derived([...dailyTotals.values()].reduce((s, v) => s + v, 0));
 
@@ -41,10 +48,12 @@
   const monthLabel = $derived(`${viewYear}年${viewMonth + 1}月`);
 
   function prevMonth() {
+    selected = null;
     if (viewMonth === 0) { viewYear -= 1; viewMonth = 11; } else viewMonth -= 1;
   }
   function nextMonth() {
     if (!canNext) return;
+    selected = null;
     if (viewMonth === 11) { viewYear += 1; viewMonth = 0; } else viewMonth += 1;
   }
 
@@ -76,7 +85,7 @@
     <button class="sc-nav" onclick={prevMonth} aria-label="上一月">‹</button>
     <div class="sc-title">
       <span class="sc-month">{monthLabel}</span>
-      <span class="sc-total num">支出 ¥{Math.round(monthTotal).toLocaleString("en-US")}</span>
+      <span class="sc-total num">支出 ¥{monthTotal.toLocaleString("en-US", {maximumFractionDigits:2})}</span>
     </div>
     <button class="sc-nav" onclick={nextMonth} disabled={!canNext} aria-label="下一月">›</button>
   </div>
@@ -99,7 +108,7 @@
           onclick={() => pick(d)}
         >
           <span class="sc-day num">{d}</span>
-          {#if amt > 0}<span class="sc-amt num">{fmtAmt(amt)}</span>{/if}
+          {#if amt > 0}<span class="sc-amt num">{fmtAmt(amt)}</span>{:else if incomeDays.has(d)}<span class="sc-amt">收入</span>{/if}
         </button>
       {/if}
     {/each}

@@ -1,6 +1,7 @@
 <script lang="ts">
   // 升级庆祝浮层(全局,挂 App.svelte)。监听徽章数变化 → 检测经营等级上升 → 弹卡。
   // 纯 transform/opacity,尊重 prefers-reduced-motion;自动消失或点击关闭。
+  import { celebrationQueue } from "../achievements.svelte";
   import { currentLevel, syncLevel, pendingLevelUp, dismissLevelUp } from "../level.svelte";
 
   let { onOpen }: { onOpen?: () => void } = $props();
@@ -11,7 +12,7 @@
     syncLevel();
   });
 
-  const lv = $derived(pendingLevelUp());
+  const lv = $derived(celebrationQueue().length ? null : pendingLevelUp());
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   $effect(() => {

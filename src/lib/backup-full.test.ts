@@ -56,6 +56,7 @@ describe("backup-full", () => {
   });
 
   it("parseFullBackup 认格式", () => {
+    localStorage.setItem("freegrid-data-v1", JSON.stringify({data:{assets:{total:0},incomes:[],expenses:[]}}));
     const good = JSON.stringify(buildFullBackup());
     expect(parseFullBackup(good)?.kind).toBe("freegrid-full");
     expect(parseFullBackup('{"expenses":[]}')).toBe(null); // 账单备份不是完整备份

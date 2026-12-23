@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PlanetMark from "./components/PlanetMark.svelte";
   let {
     current,
     onNavigate,
@@ -12,7 +13,7 @@
   } = $props();
 
   const nav = [
-    { id: "dashboard", label: "Dashboard", zh: "仪表盘" },
+    { id: "dashboard", label: "Home", zh: "首页" },
     { id: "assets", label: "Assets", zh: "资产" },
     { id: "history", label: "History", zh: "流水" },
     { id: "check", label: "Check", zh: "自检" },
@@ -22,7 +23,6 @@
 
   // 极简 inline 图标(stroke 风,跟 silverline 线条语言一致)
   const icons: Record<string, string> = {
-    dashboard: "M3 17l5-5 3 3 7-8",
     assets: "M3 7h18v10H3zM3 11h18",
     history: "M12 7v5l3 2M4 12a8 8 0 1 0 2-5",
     check: "M4 6h10M4 12h10M4 18h10M18 6l2 2 3-3",
@@ -47,9 +47,12 @@
   <nav>
     {#each nav as item (item.id)}
       <button class="nav-item" class:active={current === item.id} onclick={() => onNavigate(item.id)}>
-        <svg viewBox="0 0 24 24" class="nav-ic"><path d={icons[item.id]} /></svg>
-        <span class="nav-label">{item.label}</span>
-        <span class="nav-zh">{item.zh}</span>
+        {#if item.id === "dashboard"}
+          <PlanetMark />
+        {:else}
+          <svg viewBox="0 0 24 24" class="nav-ic"><path d={icons[item.id]} /></svg>
+        {/if}
+        <span class="nav-label">{item.zh}</span>
       </button>
     {/each}
   </nav>
@@ -141,28 +144,19 @@
     color: var(--sky-deep);
   }
   .nav-ic {
-    width: 18px;
+    width: 30px;
     height: 18px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.6;
     stroke-linecap: round;
     stroke-linejoin: round;
-    flex: 0 0 18px;
+    flex: 0 0 30px;
   }
   .nav-label {
     font-size: 15px;
     font-weight: 500;
   }
-  .nav-zh {
-    font-size: 11px;
-    color: var(--ink-faint);
-    margin-left: auto;
-  }
-  .nav-item.active .nav-zh {
-    color: color-mix(in srgb, var(--sky-deep) 70%, transparent);
-  }
-
   .foot {
     margin-top: auto;
     display: flex;

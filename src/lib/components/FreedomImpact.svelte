@@ -2,8 +2,7 @@
   // 记账内联「自由影响」预览 —— 边填金额边看这笔对自由天数的传导。
   // 单行摘要(削/多 N 天自由),金额为 0 或不足 1 天时自动隐藏;点一下展开完整三行。
   // 复用 sim-demo 的 simOutcome,零新算法;纯预览、不写账本。
-  import { simOutcome } from "../sim-demo";
-  import { freedomDaysDisplay } from "../freedom-math";
+  import { simOutcome, wholeDayDelta, formatSimDays } from "../sim-demo";
 
   let {
     amount,
@@ -15,6 +14,7 @@
     vm: {
       lockedAssets: number;
       cash: number;
+      liabilities: number;
       totalExpenses: number;
       trackDays: number;
       dailyPassive: number;
@@ -26,6 +26,7 @@
   const out = $derived(
     simOutcome({
       lockedAssets: vm.lockedAssets,
+      liabilities: vm.liabilities,
       cash: vm.cash,
       totalExpenses: vm.totalExpenses,
       trackDays: vm.trackDays,
@@ -36,11 +37,8 @@
   );
 
   // 自由天数变化(天,取整)。两端都需有限才有意义。
-  const deltaDays = $derived.by(() => {
-    const { currentFreedom, newFreedom } = out;
-    if (!Number.isFinite(currentFreedom) || !Number.isFinite(newFreedom)) return null;
-    return Math.round(mode === "expense" ? currentFreedom - newFreedom : newFreedom - currentFreedom);
-  });
+  const change = $derived(wholeDayDelta(out.currentFreedom, out.newFreedom));
+  const deltaDays = $derived(change == null ? null : Math.abs(change));
 
   // 显示条件:金额 > 0 且变化 ≥ 1 天
   const visible = $derived((amount ?? 0) > 0 && deltaDays != null && deltaDays >= 1);
@@ -54,7 +52,7 @@
     <button type="button" class="fi-line" onclick={() => (expanded = !expanded)} aria-expanded={expanded}>
       <span class="fi-dot"></span>
       <span class="fi-txt">
-        这笔 ≈ {mode === "expense" ? "削" : "多"} <b class="num">{deltaDays}</b> 天自由
+        这笔会{mode === "expense" ? "减少" : "增加"} <b class="num">{deltaDays}</b> 天自由
       </span>
       <span class="fi-more">{expanded ? "收起 ▴" : "详情 ▾"}</span>
     </button>
@@ -63,19 +61,19 @@
       <div class="fi-rows">
         <div class="fi-row">
           <span class="fi-k">净值</span>
-          <span class="fi-v num">{yuan(out.currentNW)} → {yuan(out.newNW)}</span>
-          <span class="fi-d num">{mode === "expense" ? "−" : "+"}{yuan(amount ?? 0)}</span>
+          <span class="fi-v num">{yuan(out.currentNW, 2)} → {yuan(out.newNW, 2)}</span>
+          <span class="fi-d num">{mode === "expense" ? "−" : "+"}{yuan(amount ?? 0, 2)}</span>
         </div>
         {#if mode === "expense"}
           <div class="fi-row">
             <span class="fi-k">日均</span>
-            <span class="fi-v num">{yuan(out.currentAvg, 1)} → {yuan(out.newAvg, 2)}</span>
+            <span class="fi-v num">{yuan(out.currentAvg, 2)} → {yuan(out.newAvg, 2)}</span>
             <span class="fi-d num">+{yuan(out.newAvg - out.currentAvg, 2)}</span>
           </div>
         {/if}
         <div class="fi-row">
           <span class="fi-k">自由天数</span>
-          <span class="fi-v num">{freedomDaysDisplay(out.currentFreedom)} → {freedomDaysDisplay(out.newFreedom)}</span>
+          <span class="fi-v num">{formatSimDays(out.currentFreedom)} → {formatSimDays(out.newFreedom)}</span>
           <span class="fi-d num">{mode === "expense" ? "−" : "+"}{deltaDays} 天</span>
         </div>
       </div>

@@ -46,7 +46,7 @@
 - **release keystore**：`F:\AIGenerate\APP\keystore\freegrid-release.jks`（仓库外，有效期 ~27 年，别名 `freegrid`）。
 - **口令**：在 `android/keystore.properties`（**已 gitignore，不入库**）。证书 `CN=FreeGrid`，SHA-256 指纹 `0ce657932cd56ec583fd081812d2870a3c50ed9f655d33abadd5dadab6405d87`。
 - **铁律 1**：`freegrid-release.jks` + `keystore.properties` **必须异地备份**。丢了 = 所有老用户永远无法再升级。
-- **铁律 2**：每次发布 **`versionCode` 必须 +1**（在 `android/app/build.gradle`）。当前已到 100（v2.77）。
+- **铁律 2**：每次发布 **`versionCode` 必须 +1**（在 `android/app/build.gradle`）。当前已到 101（v2.78，待签名发布）。
 - **铁律 3**：**debug 签名与 release 签名互不兼容**。给用户/装真机**永远用 release 版**（`build-release.bat`）。debug↔release 互切必须卸载=丢数据。
 - **铁律 4**：升级用 `adb install -r <release-apk>`（不卸载，保数据）。✅ 已实测 vc2→vc3 数据保留。
 - 用户的**小米 14 Pro 从第一次就装 release 版**，否则将来切 release 要卸载丢数据。
@@ -64,6 +64,11 @@
 - **原生持久化镜像 + 启动自动恢复**(`src/lib/native-mirror.ts`,仅原生):把全部键镜像成 `Directory.Data/freegrid-mirror.json`;给 `localStorage.setItem/removeItem` 打补丁,凡 `freegrid-*` 写入 → 防抖 800ms `mirrorNow()`,`@capacitor/app` pause 时立即写。`bootRestore()` 在 `main.ts` **挂载 App 之前** `await` 执行,只补 localStorage **缺失**的键(overwrite:false,不覆盖已有)。**`main.ts` 用动态 import 挂载 App**(先 bootRestore→installMirror,再 `import('./App.svelte')`),保证 settings/config 等在 import 时读 localStorage 的模块在恢复之后才求值。效果:`install -r` 升级本就保留 + **即便 WebView 存储被系统清掉,重启也自动恢复**。真机实测:删掉整个 `app_webview/.../Local Storage/leveldb` → 重启 → 仪表盘数据完整回来。
 - **完整备份 · 换机迁移**(设置 → 数据,`DataTools.svelte` 新块 + `backup-full.ts`):`buildFullBackup()` 打包 `EXPORT_KEYS`(全部键**排除 `freegrid-ai-v1`**,密钥不进明文备份)成 `{app,kind:"freegrid-full",version,exportedAt,keys}` → `download()` 存 `freegrid-full-YYYYMMDD.json`。「一键导入全部」= 选文件 → `parseFullBackup` 认 `kind` → **二次确认(覆盖式整机替换,不可撤销)** → `restore(keys,{overwrite:true})` → `mirrorNow()` → `location.reload()` 让所有模块重新水合。真机实测:导出(不含 ai 键)→ 清空 → 一键导入 → 资产/自检/设置全回来。
 - **红线**:全本机、不联网、不进跨端账单备份(`freegrid-backup.json` 格式不变、iOS/web 兼容);AI 密钥不进导出文件;`restore` 仅接受 `freegrid-` 前缀键(防越权写)。无新依赖(Filesystem/App 已装)。`backup-full.test.ts` 6 测,`npm test` 46/46,`svelte-check` 0 error。
+
+## Windows 预览与打包（v2.78）
+- 双击项目根目录 `preview-win.bat`，或执行 `npm run preview:win`。预览页 `http://127.0.0.1:5177/tools/mobile-preview.html`，按 411 宽度适配。默认模拟账本仅使用当前标签页的 sessionStorage，切换「我的预览账本」使用浏览器本地数据。模拟入口只在开发服务器上使用，不进入 App 构建。
+- 在仓库根目录运行 `npm run release:android -- --check` 检查签名配置、JDK 21、SDK 36、Build Tools。验收通过后 `npm run release:android` 运行检查、测试、Android 模式前端构建、同步、Gradle 串行重试及证书指纹校验。脚本不安装、不发布。原机器目录若不存在，以环境变量及项目内脚本为准。
+- 现有账本键不变。新增可选 app_meta.scope / balance_confirmed / history_only，旧账本有收支或资产时沿用原有估算。新用户可一直只记收支，确认余额一次即可估算。年度账单只允许合并。导入前选择是否调整现金，历史流水标记通过备份保留。
 
 ## 已完成的适配
 - ✅ 资产支持人民币 / 港币 / 美元(v2.77/vc100):资产 `amount` 始终是人民币估值,外币项附加 `currency`/`currencyAmount`;调仓/汇率更新重算人民币总额,旧备份仍按人民币金额兼容。`fx.svelte.ts` 仅在已有或首次录入外币资产时请求 Frankfurter/ECB,本地日最多一次,缓存 key `freegrid-fx-v1`(不进财务备份);请求不含金额/账目。HKD/USD 汇率变更会即时重估净值;无可用汇率时不允许新保存外币资产。

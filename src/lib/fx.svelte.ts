@@ -39,6 +39,7 @@ const cached = loadCache();
 const checkedToday = cached.checkedOn === localDayKey();
 
 export const fxState = $state({
+  revaluation: 0,
   rates: cached.rates,
   date: cached.date,
   status: checkedToday && cached.succeededOn !== cached.checkedOn ? "error" as "idle" | "checking" | "ready" | "error" : cached.rates ? "ready" as "idle" | "checking" | "ready" | "error" : "idle" as "idle" | "checking" | "ready" | "error",
@@ -61,10 +62,10 @@ function persistCache() {
   }
 }
 
-export function refreshDailyFxRates(): Promise<void> {
+export function refreshDailyFxRates(retryFailed = false): Promise<void> {
   if (inFlight) return inFlight;
   const today = localDayKey();
-  if (!shouldFetchDailyRates(checkedOn, today)) {
+  if (!shouldFetchDailyRates(checkedOn, today) && !(retryFailed && succeededOn !== today)) {
     if (succeededOn !== today) fxState.status = "error";
     return Promise.resolve();
   }
@@ -94,7 +95,7 @@ export function refreshDailyFxRates(): Promise<void> {
       fxState.status = "ready";
       succeededOn = today;
       persistCache();
-      revalueForeignAssetItems(result.rates);
+      fxState.revaluation = revalueForeignAssetItems(result.rates);
     } catch {
       fxState.status = "error";
       persistCache();

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>自由日记 · 交互提案</title>
+<div id="review"></div>
+<script type="module">
+  import { mount } from 'svelte'
+  import InteractionPreview from './InteractionPreview.svelte'
+  mount(InteractionPreview, {target:document.querySelector('#review')})
+</script>
+</html>

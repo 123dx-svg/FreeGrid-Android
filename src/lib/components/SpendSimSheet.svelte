@@ -1,6 +1,7 @@
 <script lang="ts">
   // 省钱模拟 · 拿铁因子 —— 基于你的真实记账:少花某类支出能省多少、换算成自由,
   // 以及若把省下的钱按月定投,长期复利的「拿铁因子」。全本地,零网络零 AI。
+  import { settings } from "../settings.svelte";
   import Sheet from "./Sheet.svelte";
   import { monthlySavingByPct, monthlySavingByPerDay, annualSaving } from "../sim-spend";
   import { freedomDaysFor } from "../sim-life";
@@ -47,8 +48,9 @@
   const freeLabel = (d: number) => (Number.isFinite(d) ? `${freedomDaysDisplay(d)} ${freedomUnitLabel(freedomDaysUnit(d))}` : "∞");
 
   const monthlySaved = $derived(
-    cutMode === "percent" ? monthlySavingByPct(monthly ?? 0, cutPct) : monthlySavingByPerDay(perDay ?? 0)
+    cutMode === "percent" ? monthlySavingByPct(monthly ?? 0, cutPct) : Math.min(Math.max(0, monthly ?? 0), monthlySavingByPerDay(perDay ?? 0))
   );
+  const limit = $derived(Math.max(0, Math.round(((monthly ?? 0) - monthlySaved) * 100) / 100));
   const yearlySaved = $derived(annualSaving(monthlySaved));
   const freeDays = $derived(freedomDaysFor(yearlySaved, dailyNetBurn));
   const valid = $derived(monthlySaved > 0);
@@ -60,7 +62,7 @@
   ];
 </script>
 
-<Sheet {open} title="省钱模拟 · 拿铁因子" {onClose}>
+<Sheet {open} title="省钱模拟" {onClose}>
   <p class="sm-note">拿铁因子 —— 每天一笔小钱,长年累月很惊人。挑一类你常花的钱,看<b>少花一点每年能省多少、换成多少天自由</b>。</p>
 
   {#if categories.length}
@@ -108,6 +110,17 @@
       <p class="cmp-line">一年省下 <b class="num">{yuan(yearlySaved)}</b>{#if Number.isFinite(freeDays)} ≈ 多 <b class="num">{freeLabel(freeDays)}</b>自由{/if}。</p>
       <p class="sm-free">每天省一点看着不起眼,攒一年就是实打实的 {yuan(yearlySaved)}。</p>
     </div>
+    {#if selected}
+      {#if cutMode === "perday" && monthlySavingByPerDay(perDay ?? 0) > (monthly ?? 0)}
+        <p class="set-limit">已按该类月支出封顶，最多省下 {yuan(monthly ?? 0)}。</p>
+      {/if}
+      {#if settings.spendingGoal && settings.spendingGoal.category !== selected}
+        <p class="set-limit">设置后将替换现有的「{settings.spendingGoal.category}」月目标。</p>
+      {/if}
+      <button class="fg-btn" onclick={() => {settings.spendingGoal = {category:selected, limit}; onClose();}}>
+        设为每月目标 · {selected} ¥{limit.toFixed(2)}
+      </button>
+    {/if}
     <ul class="sm-traps">
       <li><b>别砍到影响生活</b>:必要开支硬省会反弹,挑真正可减的水分。</li>
       <li><b>贵在坚持</b>:每月省一点、攒一年才看得出,断断续续省不下来。</li>
@@ -226,9 +239,6 @@
   }
   .cmp-line b {
     color: var(--ink);
-  }
-  .cmp-line b.moss {
-    color: var(--moss);
   }
   .sm-free {
     font-size: 14px;

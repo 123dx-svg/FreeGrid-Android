@@ -1,12 +1,13 @@
 <script lang="ts">
   // 滚轮日期时间选择器 —— 读作一个整体「7月6日(星期一)-14:58」。
   // 列:日期(含星期,一列读作"7月6日(星期一)")| 时 | 分,时/分紧贴成"14:58"。scroll-snap 竖滑,精确到分。
-  // 纯 DOM,零依赖。绑定一个 Date。可滚到过去也可滚到未来。默认当前时刻(由父级初值决定)。
+  // 纯 DOM,零依赖。绑定一个 Date。新增默认截至今天，编辑时保留原日期。默认当前时刻(由父级初值决定)。
   let {
     value = $bindable(new Date()),
+    originalDate,
     daysBack = 365,
-    daysForward = 365,
-  }: { value?: Date; daysBack?: number; daysForward?: number } = $props();
+    daysForward = 0,
+  }: { value?: Date; originalDate?: Date; daysBack?: number; daysForward?: number } = $props();
 
   const ITEM_H = 36; // 每行高
   const VISIBLE = 3; // 可见行数(奇数,中间为选中)
@@ -18,19 +19,22 @@
   const dayList: Date[] = (() => {
     const arr: Date[] = [];
     for (let i = -daysBack; i <= daysForward; i++) arr.push(new Date(today.getFullYear(), today.getMonth(), today.getDate() + i));
+    const original = startOfDay(originalDate ?? value);
+    if (original < arr[0]) arr.unshift(original);
+    if (original > arr[arr.length - 1]) arr.push(original);
     return arr;
   })();
   const hours = Array.from({ length: 24 }, (_, i) => i);
   const minutes = Array.from({ length: 60 }, (_, i) => i);
   const pad2 = (n: number) => String(n).padStart(2, "0");
 
-  const dayLabel = (d: Date) => `${d.getMonth() + 1}月${d.getDate()}日(${WD[d.getDay()]})`;
+  const dayLabel = (d: Date) => d.getFullYear() === today.getFullYear() ? `${d.getMonth() + 1}月${d.getDate()}日(${WD[d.getDay()]})` : `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日`;
   const readout = $derived(`${dayLabel(value)}-${pad2(value.getHours())}:${pad2(value.getMinutes())}`);
 
   const dayIdx = $derived.by(() => {
     const t = startOfDay(value).getTime();
     const i = dayList.findIndex((d) => d.getTime() === t);
-    return i < 0 ? dayList.length - 1 : i;
+    return i < 0 ? 0 : i;
   });
 
   let dayEl = $state<HTMLDivElement | null>(null);

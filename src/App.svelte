@@ -1,5 +1,9 @@
 <script lang="ts">
+  import { refreshMarket } from "./lib/market.svelte";
+  import { onMount, tick } from "svelte";
+  import { initialFlowView } from "./lib/flow-summary";
   import Sidebar from "./lib/Sidebar.svelte";
+  import PlanetMark from "./lib/components/PlanetMark.svelte";
   import Dashboard from "./lib/Dashboard.svelte";
   import Assets from "./lib/Assets.svelte";
   import History from "./lib/History.svelte";
@@ -7,7 +11,7 @@
   import BadgeToast from "./lib/components/BadgeToast.svelte";
   import LevelUpToast from "./lib/components/LevelUpToast.svelte";
   import AndroidUpdatePrompt from "./lib/components/AndroidUpdatePrompt.svelte";
-  import { store, initStore } from "./lib/store.svelte";
+  import { store, initStore, saveStatus } from "./lib/store.svelte";
   import { deriveDashboard } from "./lib/derive";
   import { loadFqResult } from "./lib/fq-test";
   import { reconcileFromData } from "./lib/achievements.svelte";
@@ -27,16 +31,25 @@
     void refreshDailyFxRates();
   }
 
+  onMount(() => {
+    const update = () => {
+      if (document.documentElement.dataset.idle !== "1") void refreshMarket();
+    };
+    update();
+    const timer = setInterval(update, 60_000);
+    return () => clearInterval(timer);
+  });
+
   let tab = $state(settings.startTab || "dashboard");
 
   // ── 桌面图标长按快捷方式(深链 freegrid://record/expense|income)──
   function handleQuickUrl(url?: string | null) {
     if (!url) return;
     if (url.includes("record/expense")) {
-      tab = "dashboard";
+      navigate("dashboard");
       requestQuickAdd("expense");
     } else if (url.includes("record/income")) {
-      tab = "dashboard";
+      navigate("dashboard");
       requestQuickAdd("income");
     }
   }
@@ -47,7 +60,7 @@
       CapApp.addListener("backButton", () => {
         if (closeTopOverlay()) return;
         if (tab !== "dashboard") {
-          tab = "dashboard";
+          navigate("dashboard");
           return;
         }
         CapApp.exitApp();
@@ -60,6 +73,7 @@
       document.documentElement.setAttribute("data-idle", "0");
       CapApp.addListener("appStateChange", ({ isActive }) => {
         document.documentElement.setAttribute("data-idle", isActive ? "0" : "1");
+        if (isActive) void refreshMarket();
         if (Capacitor.getPlatform() === "android") void resumeAndroidUpdate(isActive);
       });
     });
@@ -67,13 +81,12 @@
 
   // 移动端底部 tab 栏导航项(与 Sidebar 保持一致)
   const mobileNav = [
-    { id: "dashboard", label: "仪表盘" },
+    { id: "dashboard", label: "首页" },
     { id: "assets", label: "资产" },
     { id: "history", label: "流水" },
     { id: "check", label: "自检" },
   ];
   const mobileIcons: Record<string, string> = {
-    dashboard: "M3 17l5-5 3 3 7-8",
     assets: "M3 7h18v10H3zM3 11h18",
     history: "M12 7v5l3 2M4 12a8 8 0 1 0 2-5",
     check: "M4 6h10M4 12h10M4 18h10M18 6l2 2 3-3",
@@ -84,6 +97,7 @@
   });
   $effect(() => {
     const el = document.documentElement;
+    el.toggleAttribute("data-readable", settings.readable);
     if (settings.skin) el.setAttribute("data-skin", settings.skin);
     else el.removeAttribute("data-skin");
   });
@@ -96,21 +110,28 @@
     if (Capacitor.isNativePlatform()) return;
     const onVis = () => {
       document.documentElement.setAttribute("data-idle", document.hidden ? "1" : "0");
+      if (!document.hidden) void refreshMarket();
     };
     onVis();
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   });
 
-  // ── 财务状态模式(求生 / 临界)：驱动全局 data-mode + 顶部警戒条 ──
-  const dashVm = $derived(deriveDashboard(store));
-  const appMode = $derived(dashVm.state); // free | normal | warning | survival
-  const warnDays = $derived(Math.floor(dashVm.freedomDays));
-  $effect(() => {
-    const el = document.documentElement;
-    if (appMode === "survival" || appMode === "warning") el.setAttribute("data-mode", appMode);
-    else el.removeAttribute("data-mode");
-  });
+  let dashboardPage = $state<Dashboard>();
+  function selectTab(target:string) {
+    if (target === "dashboard" && tab === target && (mainEl?.scrollTop ?? 0) <= 1) {
+      dashboardPage?.openNavigation();
+      return;
+    }
+    navigate(target);
+  }
+
+  let checkPage = $state<Check>();
+  async function openCheck(panel: "badges" | "profile") {
+    navigate("check");
+    await tick();
+    checkPage?.showPanel(panel);
+  }
 
   // ── 成就徽章:全局对账(随 store 变化 → 记账/改资产/导入等任何入口解锁都即时触发)──
   $effect(() => {
@@ -118,7 +139,7 @@
     reconcileFromData({
       trackDays: vm.trackDays,
       netWorth: vm.netWorth,
-      freedomDays: vm.freedomDays,
+      freedomDays: vm.ready ? vm.freedomDays : 0,
       passiveRatio: vm.passiveRatio,
       expenses: store.expenses,
       incomes: store.incomes,
@@ -131,6 +152,31 @@
 
   // ── 流水页悬浮:回顶 + 当前年月胶囊(main 是滚动容器)──
   let mainEl: HTMLElement | undefined = $state();
+  // 仅在本次使用期间记住流水筛选及列表位置，不把搜索内容写入账本。
+  let historyView = $state(initialFlowView());
+  let historyScroll = 0;
+  const tabIndex = $derived(mobileNav.findIndex(item => item.id === tab));
+
+  function navigate(target: string) {
+    if (target === tab) {
+      mainEl?.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+      return;
+    }
+    const previousIndex = tabIndex;
+    if (tab === "history") historyScroll = mainEl?.scrollTop ?? 0;
+    tab = target;
+    void tick().then(() => {
+      if (!mainEl || target !== tab) return;
+      mainEl.scrollTop = target === "history" ? historyScroll : 0;
+      if (target === "history") onMainScroll();
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const shift = tabIndex > previousIndex ? 10 : -10;
+      mainEl.firstElementChild?.animate([
+        { opacity: .55, transform: "translateX(" + shift + "px)" },
+        { opacity: 1, transform: "translateX(0)" },
+      ], { duration: 220, easing: "cubic-bezier(.2,.8,.25,1)" });
+    });
+  }
   let showTop = $state(false); // 滚过阈值 → 显示回顶
   let curMonth = $state(""); // 当前视口顶部所属年月
   let capsuleOn = $state(false);
@@ -173,17 +219,6 @@
 
 </script>
 
-{#if appMode === "survival" || appMode === "warning"}
-  <div class="mode-bar" class:survival={appMode === "survival"} class:warning={appMode === "warning"} role="status">
-    <span class="mode-bar-dot"></span>
-    {#if appMode === "survival"}
-      求生模式 · 净值已见底,先回正
-    {:else}
-      临界 · 自由跑道只剩 {warnDays} 天
-    {/if}
-  </div>
-{/if}
-
 {#if updateState.available}
   <!-- 仅桌面端会出现(网页端 updateState.available 恒 false,此节点不渲染) -->
   <div class="update-banner" role="status">
@@ -198,18 +233,21 @@
   </div>
 {/if}
 
+{#if saveStatus.error}
+  <div class="save-error" role="alert">{saveStatus.error}</div>
+{/if}
 <div class="shell">
-  <Sidebar current={tab} onNavigate={(t) => (tab = t)} theme={resolvedTheme()} onToggleTheme={toggleThemeManual} />
+  <Sidebar current={tab} onNavigate={selectTab} theme={resolvedTheme()} onToggleTheme={toggleThemeManual} />
 
   <main bind:this={mainEl} onscroll={onMainScroll}>
     {#if tab === "dashboard"}
-      <Dashboard />
+      <Dashboard bind:this={dashboardPage} onNavigate={navigate} />
     {:else if tab === "assets"}
       <Assets />
     {:else if tab === "history"}
-      <History />
+      <History bind:view={historyView} />
     {:else if tab === "check"}
-      <Check />
+      <Check bind:this={checkPage} onNavigate={navigate} />
     {/if}
   </main>
 
@@ -222,10 +260,16 @@
   {/if}
 
   <!-- 移动端底部 tab 栏(窄屏才显示) -->
-  <nav class="mobile-tabs">
+  <nav class="mobile-tabs" aria-label="主导航" style:--tab-index={tabIndex}>
     {#each mobileNav as item (item.id)}
-      <button class="m-tab" class:active={tab === item.id} onclick={() => (tab = item.id)}>
-        <svg viewBox="0 0 24 24" class="m-tab-ic"><path d={mobileIcons[item.id]} /></svg>
+      <button class="m-tab" class:active={tab === item.id} aria-current={tab === item.id ? "page" : undefined}
+        aria-haspopup={item.id === "dashboard" && tab === item.id ? "dialog" : undefined}
+        onclick={() => selectTab(item.id)}>
+        {#if item.id === "dashboard"}
+          <PlanetMark />
+        {:else}
+          <svg viewBox="0 0 24 24" class="m-tab-ic"><path d={mobileIcons[item.id]} /></svg>
+        {/if}
         <span class="m-tab-label">{item.label}</span>
       </button>
     {/each}
@@ -233,11 +277,12 @@
 </div>
 
 <!-- 徽章解锁庆祝浮层(全局) -->
-<BadgeToast onOpenWall={() => (tab = "check")} />
-<LevelUpToast onOpen={() => (tab = "check")} />
+<BadgeToast onOpenWall={() => openCheck("badges")} />
+<LevelUpToast onOpen={() => openCheck("profile")} />
 <AndroidUpdatePrompt />
 
 <style>
+  .save-error { position:fixed; top:calc(env(safe-area-inset-top,0px) + 6px); left:5%; width:90%; background:var(--paper); color:var(--flame); padding:12px; border:1px solid currentColor; border-radius:12px; z-index:99999; pointer-events:none; }
   .shell {
     display: flex;
     height: 100%;
@@ -271,11 +316,29 @@
 
     /* 底部 tab 栏:固定底部,4 等分,贴手势条安全区 */
     .mobile-tabs {
+      position:relative;
+      isolation:isolate;
       display: flex;
       flex: 0 0 auto;
       background: var(--mist);
       border-top: 1px solid var(--hairline);
       padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .mobile-tabs::before {
+      content:"";
+      position:absolute;
+      z-index:-1;
+      top:5px;
+      bottom:calc(5px + env(safe-area-inset-bottom,0px));
+      left:0;
+      width:25%;
+      border-radius:24px;
+      background:color-mix(in srgb,var(--sky) 13%,transparent);
+      transform:translateX(calc(var(--tab-index) * 100%)) scaleX(.84);
+    }
+    @media(prefers-reduced-motion:no-preference) {
+      .mobile-tabs::before {transition:transform .32s cubic-bezier(.22,.88,.26,1)}
+      .m-tab {transition:color .2s}
     }
     .m-tab {
       flex: 1;

@@ -79,7 +79,7 @@
   const burnDaysPerMonth = $derived(freedomDaysFor(Math.max(0, burn), dailyNetBurn));
 </script>
 
-<Sheet {open} title="决策模拟" {onClose}>
+<Sheet {open} title="跳槽与创业" {onClose}>
   <div class="fg-seg sm-top">
     <button class:on={mode === "job"} onclick={() => (mode = "job")}>跳槽</button>
     <button class:on={mode === "startup"} onclick={() => (mode = "startup")}>创业</button>

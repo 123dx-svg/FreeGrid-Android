@@ -89,7 +89,7 @@
   const costWord = $derived(rateType === "fee" ? "总手续费" : "总利息");
 </script>
 
-<Sheet {open} title="模拟一笔" {onClose}>
+<Sheet {open} title="投资与月供" {onClose}>
   <div class="fg-seg sm-top">
     <button class:on={mode === "invest"} onclick={() => (mode = "invest")}>投资</button>
     <button class:on={mode === "loan"} onclick={() => (mode = "loan")}>月供</button>

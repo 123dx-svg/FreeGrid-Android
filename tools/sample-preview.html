@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=411, viewport-fit=cover">
+<title>自由日记 · 模拟账本</title>
+<div id="app"></div>
+<script type="module">
+  import { sampleLedger } from "./sample-ledger.mjs";
+  // 仅这个开发预览文档的存储指向标签页会话，不改 App 的持久化键或主页面。
+  const invest = new URLSearchParams(location.search).has("invest");
+  const db = invest ? {
+    getItem:key=>sessionStorage.getItem("preview-invest:"+key),
+    setItem:(key,value)=>sessionStorage.setItem("preview-invest:"+key,value),
+    removeItem:key=>sessionStorage.removeItem("preview-invest:"+key)
+  } : sessionStorage;
+  Object.defineProperty(window, "localStorage", { value: db });
+  if (!db.getItem("freegrid-data-v1")) {
+    const sample=sampleLedger();
+    if (invest) {
+      const { securities, valuation }=await import("/src/lib/holdings.ts");
+      // 仅作离线启动快照。份额和成本为虚构示例，打开后由实际行情更新。
+      const sampleRows=[
+        [1000,1.32,1.389,1.382,"2026-12-23 16:14:51"],
+        [3,250,275.61,279.21,"2026-12-22 16:00:01"],
+        [10,78,85.73,86.06,"2026-12-22 16:00:01"],
+        [5,100.12,100.30,100.30,"2026-12-22 16:05:32"],
+        [200,45,43.92,42.93,"2026-12-23 16:14:51"]
+      ];
+      for (const [index,s] of securities.entries()) {
+        const [shares,cost,price,previous,asOf]=sampleRows[index];
+        const v=valuation({code:s.code,shares,cost,price,previous,asOf},{USD:1/.14911,HKD:1/1.1682});
+        sample.assets.asset_items.push({type:s.type,name:s.code+" · "+s.name,holding:v.holding,
+          amount:v.amount,currency:s.currency,currency_amount:v.currencyAmount});
+        sample.assets.total+=v.amount;
+      }
+    }
+    const { parseImport } = await import("/src/lib/import-adapters.ts");
+    const { initStore, importBackup } = await import("/src/lib/store.svelte.ts");
+    const result = parseImport(JSON.stringify(sample), 0);
+    initStore();
+    if (!result.ok || !importBackup(result.backup)) throw Error("模拟账本初始化失败");
+  }
+  const { settings } = await import("/src/lib/settings.svelte.ts");
+  settings.dashboardSky = "orbit";
+  const view = new URLSearchParams(location.search).get("view");
+  if (invest) settings.startTab = ["assets","history","check"].includes(view) ? view : "dashboard";
+  window.previewSky = (sky) => { settings.dashboardSky = sky; };
+  await import("/src/main.ts");
+</script>
+</html>

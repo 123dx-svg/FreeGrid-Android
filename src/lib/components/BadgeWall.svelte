@@ -56,8 +56,8 @@
     };
   }
 
-  // 默认收起省空间;展开看带分组的大网格
-  let expanded = $state(false);
+  // 用户从自检主动进入徽章墙后直接显示全部分组。
+  let expanded = $state(true);
   // 收起时的紧凑图标条:已解锁在前,便于一眼总览
   const strip = $derived([...ACHIEVEMENTS].sort((a, b) => Number(isUnlocked(b.id)) - Number(isUnlocked(a.id))));
 </script>

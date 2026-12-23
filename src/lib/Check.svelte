@@ -1,309 +1,172 @@
 <script lang="ts">
   import { store } from "./store.svelte";
-  import { deriveDashboard } from "./derive";
+  import { buildAnnualReport } from "./annual";
+  import { unlockedCount } from "./achievements.svelte";
+  import { ACHIEVEMENTS } from "./achievements";
+  import { loadFqResult, loadFqProgress } from "./fq-test";
   import FqTest from "./components/FqTest.svelte";
-  import FqEmblem from "./components/FqEmblem.svelte";
   import BadgeWall from "./components/BadgeWall.svelte";
   import Settings from "./components/Settings.svelte";
-  import LifeSimSheet from "./components/LifeSimSheet.svelte";
-  import { hasProfile } from "./settings.svelte";
-  import { loadFqResult, loadFqProgress, composeResult, type FqStored, type FqProgress } from "./fq-test";
+  import { isAndroid, updatePreview, showAndroidUpdate, updateLabel, androidUpdateState } from "./android-updater.svelte";
+  import Sheet from "./components/Sheet.svelte";
 
-  // 一个 now 贯穿全程,避免跨午夜漂移(与 Dashboard 同口径)
+  let { onNavigate }: { onNavigate: (tab: string) => void } = $props();
+  let panel = $state<"profile" | "badges" | "test" | null>(null);
+  let saved = $state(loadFqResult());
+  let progress = $state(loadFqProgress());
+  let resume = $state(false);
   const now = new Date();
-  const vm = $derived(deriveDashboard(store, now));
+  const report = $derived(buildAnnualReport(store, now.getFullYear(), now));
+  const missing = $derived(store.assets.balanceConfirmed === false ? "设置现金余额"
+    : !report.expenseCount ? "记录今年的支出" : !report.incomeCount ? "记录今年的收入" : "");
+  const labels = ["储蓄率", "被动覆盖", "应急储备", "自由天数"];
+  const colors = ["var(--sky)", "#aa9cf6", "#65c9b0", "#efbb76"];
+  const scoreAngle = $derived(report.health.score*1.8+"deg");
+  const status = $derived(report.health.score >= 85 ? "充足" : report.health.score >= 70 ? "稳健"
+    : report.health.score >= 55 ? "平稳" : "值得关注");
 
-  // ── 财商人格测试 ──
-  let showTest = $state(false);
-  let testFresh = $state(false);
-  let testResume = $state(false);
-  let savedStored = $state<FqStored | null>(loadFqResult());
-  let fqProgress = $state<FqProgress | null>(loadFqProgress()); // 未答完的进度(含重测)
-  const hasFqProgress = $derived(fqProgress != null);
-  // 与答题界面同口径的「N/总」计数
-  const fqProgressLabel = $derived(
-    fqProgress ? `${Math.min((fqProgress.current ?? 0) + 1, fqProgress.questions.length)}/${fqProgress.questions.length}` : ""
-  );
-
-  const totalIncome = $derived(store.incomes.reduce((s, i) => s + i.amount, 0));
-  const totalExpense = $derived(store.expenses.reduce((s, e) => s + e.amount, 0));
-  const metrics = $derived({
-    margin: totalIncome > 0 ? (totalIncome - totalExpense) / totalIncome : 0,
-    fiProgress: Math.min(1, vm.passiveRatio),
-    freedomDays: vm.freedomDays,
-    trackDays: vm.trackDays,
-    hasData: store.expenses.length + store.incomes.length > 0,
-  });
-  const savedResult = $derived(savedStored ? composeResult(savedStored, metrics) : null);
-
-  function openTest(fresh: boolean, resume = false) {
-    testFresh = fresh;
-    testResume = resume;
-    showTest = true;
+  export function showPanel(value: "profile" | "badges") {
+    panel = value;
   }
   function closeTest() {
-    showTest = false;
-    savedStored = loadFqResult(); // 测完刷新入口卡
-    fqProgress = loadFqProgress(); // 中途退出/续答后刷新进度态
+    panel = null;
+    saved = loadFqResult();
+    progress = loadFqProgress();
   }
-
-  // ── 个人档案 · 设置 ──
-  let showSettings = $state(false);
-
-  // ── 决策模拟(跳槽 / 创业)· 智能默认 ──
-  let showLifeSim = $state(false);
-  const dailyNetBurn = $derived(Math.max(0, vm.dailyBurn - vm.dailyPassive));
-  const avgMonthlyIncome = $derived.by(() => {
-    const nonPassive = store.incomes.filter((i) => !i.isPassive).reduce((s, i) => s + i.amount, 0);
-    const months = Math.max(1, vm.trackDays / 30.44);
-    return nonPassive / months;
-  });
 </script>
 
 <div class="check">
-  <header class="page-head">
-    <p class="kicker">CHECK</p>
-    <h1>自检清单</h1>
+  <header>
+    <h1>财务自检</h1>
+    <button class="profile" onclick={() => showPanel("profile")}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+      个人中心
+    </button>
   </header>
 
-  <!-- ───── 财商人格测试入口(始终显示)───── -->
-  <section class="fq-card vault-card hi">
-    {#if savedResult}
-      <button class="fqc-row" onclick={() => openTest(false, false)}>
-        <span class="fqc-media"><FqEmblem code={savedResult.code} size={46} /></span>
-        <div class="fqc-info">
-          <span class="kicker">我的财商人格</span>
-          <span class="fqc-name">{savedResult.name} · <span class="num">{savedResult.code}</span></span>
-          <span class="fqc-meta num">财商分 {savedResult.fqFinal}</span>
-        </div>
-        <span class="fqc-go">›</span>
-      </button>
-      {#if hasFqProgress}
-        <!-- 有一份未答完的重测:独立入口保证可续答,不会因为「结果优先」而丢失答题进度 -->
-        <button class="fqc-resume" onclick={() => openTest(false, true)}>
-          继续未完成的测试 · <span class="num">{fqProgressLabel}</span> →
-        </button>
-      {/if}
-    {:else}
-      <div class="fqc-row">
-        <span class="fqc-media"><FqEmblem code="开进远研" size={46} /></span>
-        <div class="fqc-info">
-          <span class="fqc-title">财商人格测试 · 随机 50 题</span>
-          <span class="fqc-sub">{hasFqProgress ? "有一份未答完的测试,可继续" : "3 分钟测出你的财商人格 + 财商分"}</span>
-        </div>
+  <section class="health vault-card">
+    <div class="spread"><strong>财务健康分</strong><span>{now.getFullYear()} 年至今</span></div>
+    <div class="meter" class:waiting={!!missing}>
+      <svg viewBox="0 0 238 136" aria-hidden="true">
+        <defs>
+          <linearGradient id="health-colors" x1="0" y1="0" x2="1" y2="0">
+            <stop stop-color="#b597ff"/><stop offset=".35" stop-color="#788fff"/>
+            <stop offset=".68" stop-color="#6acefc"/><stop offset="1" stop-color="#73e9bd"/>
+          </linearGradient>
+          <radialGradient id="health-glow">
+            <stop stop-color="white"/><stop offset=".34" stop-color="#80efff" stop-opacity=".8"/>
+            <stop offset="1" stop-color="#81beff" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <path class="scale" d="M7 116a112 112 0 0 1 224 0" stroke="var(--ink-muted)" pathLength="100" stroke-dasharray=".01 2" />
+        <path d="M19 116a100 100 0 0 1 200 0" stroke="var(--hairline-soft)" />
+        {#if !missing && report.health.score > 0}
+          <path class="arc aura" d="M19 116a100 100 0 0 1 200 0" stroke="url(#health-colors)" pathLength="100" stroke-dasharray={report.health.score + " 101"}/>
+          <path class="arc" d="M19 116a100 100 0 0 1 200 0" stroke="url(#health-colors)" pathLength="100" stroke-dasharray={report.health.score + " 101"}/>
+        {/if}
+        <path class="ticks" d="M34 116a85 85 0 0 1 170 0" stroke="var(--ink-faint)" pathLength="100" stroke-dasharray=".2 3.8"/>
+        {#if !missing}
+          <g class="needle" style:--angle={scoreAngle}>
+            <circle cx="19" cy="116" r="16" stroke="none" fill="url(#health-glow)" class="halo"/>
+            <circle cx="19" cy="116" r="5.6" stroke="white" stroke-width="2" fill="#5986cc"/>
+            <circle cx="19" cy="116" r="2.1" fill="white" stroke="none"/>
+          </g>
+        {/if}
+      </svg>
+      <div class="value">
+        <b class="num">{missing ? "—" : report.health.score}</b>
+        <span>{missing ? "待补充" : status}</span>
       </div>
-      <button class="fqc-start" onclick={() => openTest(false, hasFqProgress)}>{hasFqProgress ? `继续测试 · ${fqProgressLabel} →` : "开始测试 →"}</button>
+    </div>
+    {#if missing}
+      <button class="guide" onclick={() => onNavigate(store.assets.balanceConfirmed === false ? "assets" : "dashboard")}>先{missing}，再看评分 ›</button>
+    {:else}
+      <div class="indicator legend"><span>指标</span><span>得分进度</span><span>实际值</span></div>
+      {#each report.health.parts as part,i}
+        <div class="indicator" aria-label={labels[i] + " " + part.note + "，得分 " + part.score + "/" + part.max}>
+          <span>{labels[i]}</span>
+          <span class="bar"><i style:width={100*part.score/part.max+"%"} style:--bar-color={colors[i]} style:--lag={i*70+"ms"}></i></span>
+          <span class="num">{part.note}</span>
+        </div>
+      {/each}
+      <details>
+        <summary>评分依据</summary>
+        <p>按今年收支和当前净值估算。储蓄率 50%、被动覆盖 100%、应急储备 12 个月、自由天数 3,650 天时，对应项目得满分。总分在各项相加后取整。</p>
+        {#each report.health.parts as part,i}
+          <div class="spread"><span>{labels[i]}</span>{part.score} / {part.max} 分</div>
+        {/each}
+      </details>
     {/if}
   </section>
 
-  <!-- ───── 成就徽章墙 ───── -->
-  <section class="vault-card hi bw-sec">
-    <span class="kicker">ACHIEVEMENTS · 成就墙</span>
-    <p class="bw-intro">每达成一个里程碑,点亮一枚徽章 —— 记录、储蓄、资产、自由,一步步收集你的财富勋章。</p>
-    <BadgeWall />
+  <section class="links vault-card">
+    <button onclick={() => {resume = !saved && !!progress; panel = "test"}}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 22 8 12 22 2 8Z M2 8h20M8 8l4 14 4-14-4-6Z"/></svg>
+      财商测试 <span>{saved ? "查看结果" : progress ? "继续答题" : "开始测试"}</span>›
+    </button>
+    {#if saved && progress}
+      <button onclick={() => {resume = true; panel = "test"}}>继续上次重测 <span>{Math.min(progress.current + 1,progress.questions.length)} / {progress.questions.length}</span>›</button>
+    {/if}
+    <button onclick={() => showPanel("badges")}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="7"/><path d="M8 15 6 22l6-3 6 3-2-7"/></svg>
+      徽章墙 <span>已点亮 {unlockedCount()} / {ACHIEVEMENTS.length}</span>›
+    </button>
+    {#if isAndroid || updatePreview}
+      <button class="upgrade" onclick={showAndroidUpdate}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/></svg>
+        软件更新 <span class:fresh={androidUpdateState.available}>{updateLabel()}</span>›
+      </button>
+    {/if}
   </section>
-
-  <!-- ───── 决策模拟入口(跳槽 / 创业)· 与仪表盘/资产的「模拟一笔」同风格 ───── -->
-  <button class="sim-btn" onclick={() => (showLifeSim = true)}>⚡ 决策模拟 · 跳槽 / 创业 →</button>
-
-  <!-- ───── 设置入口(置底 · 低频工具)───── -->
-  <button class="set-entry vault-card" onclick={() => (showSettings = true)}>
-    <span class="fqc-media set-entry-ic" aria-hidden="true">
-      <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h7M15 17h5" /><circle cx="14" cy="7" r="2.4" /><circle cx="10" cy="17" r="2.4" /></svg>
-    </span>
-    <div class="set-entry-info">
-      <span class="set-entry-title">设置</span>
-      <span class="set-entry-sub">{hasProfile() ? "个人档案 · 个性化 · 数据备份 · 关于" : "填档案让分析更懂你 · 个性化 · 数据备份"}</span>
-    </div>
-    <span class="set-entry-go">›</span>
-  </button>
-
-  <FqTest open={showTest} startFresh={testFresh} resume={testResume} onClose={closeTest} />
-  <Settings open={showSettings} onClose={() => (showSettings = false)} />
-  <LifeSimSheet open={showLifeSim} {dailyNetBurn} netWorth={vm.netWorth} {avgMonthlyIncome} onClose={() => (showLifeSim = false)} />
+  <FqTest open={panel === "test"} {resume} onClose={closeTest} />
+  <Sheet open={panel === "badges"} title="徽章墙" wide onClose={() => (panel = null)}><BadgeWall /></Sheet>
+  {#if panel === "profile"}<Settings open onClose={() => (panel = null)} />{/if}
 </div>
 
 <style>
-  .check {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-lg);
-    max-width: 1080px;
-    margin: 0 auto;
-  }
-  .page-head {
-    margin-bottom: var(--sp-xs);
-  }
-  .page-head h1 {
-    font-size: 30px;
-    font-weight: 500;
-    margin: 4px 0 0;
-    letter-spacing: -0.01em;
-  }
-
-  /* ── 财商测试入口卡 ── */
-  .fq-card {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-md);
-    padding: var(--sp-lg) var(--sp-xl);
-  }
-  .fqc-row {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-lg);
-    width: 100%;
-    border: 0;
-    background: transparent;
-    padding: 0;
-    text-align: left;
-    cursor: pointer;
-    color: inherit;
-  }
-  .fqc-info {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    flex: 1;
-    min-width: 0;
-  }
-  .fqc-title {
-    font-size: 17px;
-    font-weight: 600;
-    color: var(--ink);
-  }
-  .fqc-sub {
-    font-size: 13px;
-    color: var(--ink-muted);
-    line-height: 1.5;
-  }
-  .fqc-name {
-    font-size: 17px;
-    font-weight: 600;
-    color: var(--ink);
-  }
-  .fqc-meta {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--ink-faint);
-  }
-  .fqc-go {
-    flex: 0 0 auto;
-    color: var(--ink-faint);
-    font-size: 18px;
-  }
-  .fqc-media {
-    flex: 0 0 46px;
-    width: 46px;
-    height: 46px;
-    display: grid;
-    place-items: center;
-  }
-  .set-entry {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-lg);
-    width: 100%;
-    padding: var(--sp-lg) var(--sp-xl);
-    border: 0;
-    text-align: left;
-    cursor: pointer;
-    color: inherit;
-    font-family: inherit;
-  }
-  .set-entry-ic {
-    flex: 0 0 auto;
-  }
-  .set-entry-ic svg {
-    width: 22px;
-    height: 22px;
-    fill: none;
-    stroke: var(--ink-muted);
-    stroke-width: 1.6;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  .set-entry-info {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    flex: 1;
-    min-width: 0;
-  }
-  .set-entry-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--ink);
-  }
-  .set-entry-sub {
-    font-size: 13px;
-    color: var(--ink-muted);
-    line-height: 1.5;
-  }
-  .set-entry-go {
-    flex: 0 0 auto;
-    color: var(--ink-faint);
-    font-size: 18px;
-  }
-  .fqc-start {
-    width: 100%;
-    padding: 13px;
-    border-radius: 999px;
-    border: 1px solid var(--sky-deep);
-    background: color-mix(in srgb, var(--sky) 16%, transparent);
-    color: var(--sky-deep);
-    font-family: var(--font-rounded);
-    font-size: 15px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .fqc-start:hover {
-    background: color-mix(in srgb, var(--sky) 26%, transparent);
-  }
-  .fqc-resume {
-    width: 100%;
-    padding: 12px;
-    border-radius: 999px;
-    border: 1px dashed color-mix(in srgb, var(--sky-deep) 55%, transparent);
-    background: transparent;
-    color: var(--sky-deep);
-    font-family: var(--font-rounded);
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .fqc-resume:hover {
-    background: color-mix(in srgb, var(--sky) 12%, transparent);
-  }
-
-  /* ── 决策模拟入口(与资产页「模拟一笔」同款金色 ⚡ 胶囊)── */
-  .sim-btn {
-    width: 100%;
-    font-family: var(--font-rounded);
-    font-size: 14px;
-    padding: 13px 18px;
-    border-radius: 999px;
-    background: transparent;
-    border: 1px solid color-mix(in srgb, var(--income-gold) 45%, var(--hairline));
-    color: var(--income-gold);
-    cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease;
-  }
-  .sim-btn:hover {
-    background: color-mix(in srgb, var(--income-gold) 8%, transparent);
-  }
-
-  /* ── 成就徽章墙区 ── */
-  .bw-sec {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-md);
-    padding: var(--sp-xl);
-  }
-  .bw-intro {
-    font-size: 13px;
-    line-height: 1.6;
-    color: var(--ink-muted);
-    margin: 0;
+  .check {max-width:640px;margin:auto;display:grid;gap:16px}
+  header,.spread,.profile,.links button {display:flex;align-items:center;justify-content:space-between}
+  h1 {font:200 28px "Alibaba PuHuiTi 2",var(--font-rounded);letter-spacing:.04em;margin:0}
+  button {background:none;color:inherit;cursor:pointer;font:inherit;border:0;padding:0}
+  .profile {gap:6px;border:1px solid var(--hairline);background:var(--mist);height:44px;border-radius:24px;padding:0 14px;font-size:14px;color:var(--ink-muted)}
+  svg {fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+  button svg {width:19px;height:19px;stroke-width:1.7}
+  .health,.links {padding:18px 20px;border-radius:24px;border-color:var(--hairline-soft)}
+  .health {background:radial-gradient(ellipse at 50% 38%,color-mix(in srgb,var(--sky) 10%,transparent),transparent 68%),var(--mist)}
+  .spread {font-size:13px;color:var(--ink-muted);line-height:1.8}
+  .spread strong {color:var(--ink);font-weight:500;font-size:16px}
+  .meter {width:min(240px,100%);margin:15px auto;position:relative}
+  .meter svg {display:block;width:100%;stroke-width:13}
+  .meter .ticks {stroke-width:2;opacity:.65}
+  .meter .scale {stroke-width:1.8;opacity:.5}
+  .meter .aura {stroke-width:23;opacity:.13}
+  .needle {transform-origin:119px 116px;transform:rotate(var(--angle))}
+  .meter svg {overflow:visible}
+  .value {position:absolute;bottom:12px;width:100%;display:grid;justify-items:center;color:var(--sky-deep);font-size:14px}
+  .value b {font-weight:300;font-size:56px;line-height:1.24;color:var(--ink)}
+  .indicator {display:grid;grid-template-columns:70px 1fr minmax(76px,auto);align-items:center;gap:8px;min-height:37px;font-size:14px}
+  .legend {font-size:12px;color:var(--ink-muted);min-height:22px}
+  .legend span:last-child,.indicator .num {text-align:right}
+  .bar {background:var(--hairline);height:7px;border-radius:8px;overflow:hidden}
+  .bar i {height:100%;display:block;border-radius:8px;transform-origin:left;background:linear-gradient(90deg,color-mix(in srgb,var(--bar-color) 48%,transparent),var(--bar-color) 88%,color-mix(in srgb,var(--bar-color) 60%,white))}
+  .guide {font-size:14px;min-height:44px;width:100%;color:var(--sky-deep)}
+  details {border-top:1px solid var(--hairline);margin-top:12px;font-size:13px;color:var(--ink-muted);line-height:1.65}
+  summary {padding:15px 0 0;cursor:pointer}
+  .links {padding-block:0}
+  .links button {width:100%;gap:10px;min-height:62px;font-size:16px}
+  .links button+button {border-top:1px solid var(--hairline-soft)}
+  .links button svg {color:var(--sky-deep)}
+  .links button.upgrade svg,.links span.fresh {color:var(--income-gold)}
+  .links span {margin-left:auto;color:var(--ink-muted);font-size:14px}
+  :global(:root[data-readable]) h1 {font:500 26px var(--font-rounded)}
+  @media(prefers-reduced-motion:no-preference) {
+    .arc {animation:draw .92s cubic-bezier(.22,.68,.2,1)}
+    .needle {animation:sweep .92s cubic-bezier(.22,.68,.2,1)}
+    .halo {animation:breathe 2.8s ease-in-out infinite;transform-origin:19px 116px}
+    .bar i {animation:grow .58s ease-out var(--lag) backwards}
+    @keyframes sweep {from{transform:rotate(0deg)}}
+    @keyframes breathe {50%{opacity:.58;transform:scale(.76)}}
+    @keyframes draw {from{stroke-dasharray:0 101}}
+    @keyframes grow {from{transform:scaleX(0)}}
   }
 </style>

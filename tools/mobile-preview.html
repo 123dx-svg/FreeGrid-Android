@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>自由日记 · 手机预览</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#101924; color:#ecf0f4; font:15px/1.7 "Microsoft YaHei",sans-serif }
+  main { display:flex;gap:clamp(24px,6vw,100px);align-items:center;justify-content:center;min-height:100vh;padding:20px }
+  aside { width:min(300px,100%); }
+  h1 { font-size:32px;margin:5px 0 16px;letter-spacing:2px }
+  small { color:#e6be88;letter-spacing:2px }
+  p { color:#b9c7d7;margin:14px 0 }
+  button,select { background:#223346;border:1px solid #4b6177;color:inherit;padding:9px 15px;font:inherit;border-radius:10px }
+  button { cursor:pointer }
+  #frame { flex-shrink:0 }
+  iframe { border:0; display:block; border-radius:18px; box-shadow:0 0 0 6px #384554,0 24px 72px #0006;transform-origin:top left;background:#101924 }
+  @media(max-width:780px) { main {flex-direction:column-reverse} aside {width:min(411px,100%)} }
+</style>
+<main>
+  <aside>
+    <small>ANDROID　/　界面预览</small>
+    <h1>自由日记</h1>
+    <p><label>账本
+      <select id="book">
+        <option value="invest">五笔模拟持仓 · 联网估值</option>
+        <option value="sample">模拟流水 · 独立体验</option>
+        <option value="local">我的预览账本</option>
+      </select>
+    </label></p>
+    <label>视口
+      <select id="size">
+        <option value="913">411 × 913 · 小米比例</option>
+        <option value="820">411 × 820 · 短屏</option>
+        <option value="740">411 × 740 · 紧凑</option>
+      </select>
+    </label>
+    <div id="animation">
+      <p><label>动效
+        <select id="sky">
+          <option value="orbit">自由星轨</option>
+          <option value="meteors">经典流星</option>
+          <option value="still">静态星空</option>
+        </select>
+      </label></p>
+      <div id="replay">
+        <button data-motion="gain">增加自由</button>
+        <button data-motion="loss">减少自由</button>
+        <p>只演示星环变化，不修改流水。</p>
+      </div>
+    </div>
+    <p id="about"></p>
+    <button id="reload">重新加载</button>
+    <button id="download">下载模拟账单</button>
+    <p id="tip">点击财富星球打开导航，点击底栏的小星球回首页。</p>
+  </aside>
+  <div id="frame"><iframe title="自由日记手机界面" width="411" height="913"></iframe></div>
+</main>
+<script type="module">
+  import { sampleLedger } from './sample-ledger.mjs'
+  const frame = document.querySelector('#frame')
+  const app = frame.querySelector('iframe')
+  const size = document.querySelector('#size')
+  function fit() {
+    const height = Number(size.value)
+    const scale = Math.min(1, (innerWidth - 48) / 411, Math.max(440, innerHeight - 60) / height)
+    frame.style.width = 411 * scale + 'px'
+    frame.style.height = height * scale + 'px'
+    app.height = height
+    app.style.transform = 'scale(' + scale + ')'
+  }
+  const book = document.querySelector('#book')
+  const sample = sampleLedger()
+  const sky = document.querySelector('#sky')
+  function setSky() {
+    document.querySelector('#replay').hidden = sky.value !== 'orbit'
+    const demo = book.value !== 'local'
+    document.querySelector('#tip').textContent = demo && sky.value === 'orbit'
+      ? '点击财富星球打开导航，点击底栏的小星球回首页。'
+      : '回到首页顶部，再点一次底栏的「首页」即可打开星球导航。'
+    if (demo) app.contentWindow.previewSky?.(sky.value)
+  }
+  sky.onchange = setSky
+  app.addEventListener('load', setSky)
+  for (const button of document.querySelectorAll('[data-motion]')) {
+    button.onclick = () => {
+      const orbit = app.contentDocument.querySelector('.orbit')
+      if (orbit) {
+        document.querySelector('#replay p').textContent = '只演示星环变化，不修改流水。'
+        const main = orbit.closest('main')
+        if (main) main.scrollTop = 0
+        orbit.dispatchEvent(new CustomEvent('preview-orbit', {detail:button.dataset.motion}))
+      } else {
+        document.querySelector('#replay p').textContent = '请先切回首页，并选择自由星轨。'
+      }
+    }
+  }
+  function loadBook() {
+    const demo = book.value !== 'local'
+    document.querySelector('#animation').hidden = !demo
+    const view = new URLSearchParams(location.search).get('view')
+    app.src = book.value === 'invest' ? '/tools/sample-preview.html?invest' + (['assets','history','check'].includes(view) ? '&view='+view : '') : demo ? '/tools/sample-preview.html' : '/'
+    document.querySelector('#download').hidden = book.value === 'invest'
+    document.querySelector('#about').textContent = book.value === 'invest'
+      ? '股数和成本为模拟数据，仅保存在本标签页。点击资产配置图或右侧分类，即可查看对应明细。'
+      : demo
+      ? '已准备 ' + (sample.expenses.length + sample.incomes.length) + ' 笔模拟收支。体验修改仅保留在本标签页，与个人预览和手机账本隔离。'
+      : '当前使用此浏览器保存的独立预览账本。首次记账无需填写余额。'
+  }
+  const initial = new URLSearchParams(location.search).get('book')
+  book.value = ['local','sample'].includes(initial) ? initial : 'invest'
+  book.onchange = loadBook
+  document.querySelector('#download').onclick = () => {
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(sample,null,2)], {type:'application/json'}))
+    link.download = 'freegrid-sample.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+  fit()
+  loadBook()
+  window.addEventListener('resize', fit)
+  size.onchange = fit
+  document.querySelector('#reload').onclick = () => app.contentWindow.location.reload()
+</script>
+</html>

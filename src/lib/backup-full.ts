@@ -4,6 +4,8 @@
 // 纯 localStorage 操作,不 import 任何状态模块(保证可在 App 挂载前安全调用)。
 // ============================================================================
 
+import { validLedger } from "./ledger-validation";
+
 /** 全部会持久化的应用数据键(镜像用,含 AI 配置——在本机,丢了可惜)。 */
 export const APP_DATA_KEYS = [
   "freegrid-data-v1", // 资产 + 收支(主数据)
@@ -80,9 +82,49 @@ export function buildFullBackup(): FullBackup {
 export function parseFullBackup(text: string): FullBackup | null {
   try {
     const o = JSON.parse(text);
-    if (o && o.kind === "freegrid-full" && o.keys && typeof o.keys === "object") return o as FullBackup;
+    if (o?.app !== "freegrid" || o.kind !== "freegrid-full" || o.version !== 1 ||
+      !Number.isFinite(Date.parse(o.exportedAt)) || !o.keys || Array.isArray(o.keys)) return null;
+    for (const [key, value] of Object.entries(o.keys)) {
+      if (!EXPORT_KEYS.some(k => k === key) || typeof value !== "string") return null;
+      if (key === "freegrid-theme") continue;
+      const parsed = JSON.parse(value);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    }
+    const ledger = JSON.parse(o.keys["freegrid-data-v1"]);
+    if (!validLedger(ledger?.data) || !ledger.data.assets || ledger.seeded ||
+        !Array.isArray(ledger.data.incomes) || !Array.isArray(ledger.data.expenses)) return null;
+    if (ledger.buckets && (!Number.isFinite(ledger.buckets.cash) || !Number.isFinite(ledger.buckets.lockedAssets))) return null;
+    return o as FullBackup;
   } catch {
     /* 非 JSON */
   }
   return null;
+}
+
+/** 仅用于确认后的整机恢复。复读失败时按反序恢复原值，成功后才刷新镜像。 */
+export function restoreFullBackup(backup: FullBackup, storage: Storage = localStorage) {
+  if (!parseFullBackup(JSON.stringify(backup))) throw Error("备份校验失败");
+  const before = EXPORT_KEYS.map(key => ({ key, value: storage.getItem(key) }));
+  function write(key: string, value: string | null) {
+    if (value === null) storage.removeItem(key);
+    else storage.setItem(key, value);
+    if (storage.getItem(key) !== value) throw Error("写入校验失败");
+  }
+  const growth = (entry: typeof before[number]) => (backup.keys[entry.key]?.length ?? 0) - (entry.value?.length ?? 0);
+  before.sort((a,b) => growth(a) - growth(b));
+  const changed: typeof before = [];
+  try {
+    for (const entry of before) {
+      const next = backup.keys[entry.key] ?? null;
+      if (entry.value === next) continue;
+      changed.push(entry);
+      write(entry.key, next);
+    }
+  } catch {
+    let failed = false;
+    for (const { key, value } of changed.reverse()) {
+      try { if (storage.getItem(key) !== value) write(key, value); } catch { failed = true; }
+    }
+    throw Error(failed ? "恢复未完成，请保留原备份并检查本机空间。" : "恢复失败，原账本已保留。请检查剩余空间。");
+  }
 }

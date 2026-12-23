@@ -26,7 +26,12 @@ export interface TxTemplate {
   note: string;
 }
 
+import type { SpendingGoal } from "./monthly-review";
 export interface Settings {
+  foreignDraft: {type:string; name:string; amount:string; rate:string; currency:"USD" | "HKD"} | null;
+  dashboardSky: "meteors" | "orbit" | "still";
+  readable: boolean;
+  spendingGoal: SpendingGoal | null;
   theme: Theme;
   startTab: string; // 默认起始页
   profile: Profile;
@@ -36,6 +41,7 @@ export interface Settings {
   skin: string; // 外观皮肤(按经营等级解锁);"" = 默认
   title: string; // 展示称号(按徽章解锁);"" = 默认(等级名)
   txTemplates: TxTemplate[]; // 常用记账模板(房租/订阅/工资等)
+  lastFullExportAt: string;
   lastBackupAt: string; // 上次导出备份时间(ISO);"" = 从未
   assetSort: AssetSort; // 资产明细排序
   liabilitySort: AssetSort; // 负债明细排序
@@ -48,6 +54,10 @@ const LEGACY_THEME_KEY = "freegrid-theme";
 
 function defaults(): Settings {
   return {
+    foreignDraft: null,
+    dashboardSky: "orbit",
+    readable: false,
+    spendingGoal: null,
     theme: "dark",
     startTab: "dashboard",
     profile: {
@@ -63,10 +73,11 @@ function defaults(): Settings {
     },
     customExpenseCategories: [],
     customIncomeSources: [],
-    dashboardOrder: ["grid", "stats", "actions", "today"],
+    dashboardOrder: ["actions", "grid", "stats", "today"],
     skin: "",
     title: "",
     txTemplates: [],
+    lastFullExportAt: "",
     lastBackupAt: "",
     assetSort: "amount",
     liabilitySort: "amount",
@@ -80,6 +91,16 @@ function loadInitial(): Settings {
     if (raw) {
       const o = JSON.parse(raw);
       if (o && typeof o === "object") {
+        const draft = o.foreignDraft;
+        if ((draft?.currency === "USD" || draft?.currency === "HKD") &&
+          [draft.name, draft.type, draft.amount, draft.rate].every(v => typeof v === "string")) {
+          s.foreignDraft = draft;
+        }
+        if (o.dashboardSky === "orbit" || o.dashboardSky === "still" || o.dashboardSky === "meteors") s.dashboardSky = o.dashboardSky;
+        s.readable = o.readable === true;
+        if (typeof o.spendingGoal?.category === "string" && Number.isFinite(o.spendingGoal.limit) && o.spendingGoal.limit >= 0) {
+          s.spendingGoal = { category: o.spendingGoal.category, limit: o.spendingGoal.limit };
+        }
         if (o.theme === "system" || o.theme === "dark" || o.theme === "light") s.theme = o.theme;
         if (typeof o.startTab === "string") s.startTab = o.startTab;
         const strList = (v: unknown) =>
@@ -92,6 +113,7 @@ function loadInitial(): Settings {
         }
         if (typeof o.skin === "string") s.skin = o.skin;
         if (typeof o.title === "string") s.title = o.title;
+        if (typeof o.lastFullExportAt === "string") s.lastFullExportAt = o.lastFullExportAt;
         if (typeof o.lastBackupAt === "string") s.lastBackupAt = o.lastBackupAt;
         const asSort = (v: unknown): AssetSort | null => (v === "amount" || v === "rate" || v === "type" ? v : null);
         if (asSort(o.assetSort)) s.assetSort = asSort(o.assetSort)!;
@@ -143,6 +165,10 @@ export const settings = $state<Settings>(loadInitial());
 $effect.root(() => {
   $effect(() => {
     const snap: Settings = {
+      foreignDraft: settings.foreignDraft ? {...settings.foreignDraft} : null,
+      dashboardSky: settings.dashboardSky,
+      readable: settings.readable,
+      spendingGoal: settings.spendingGoal ? {...settings.spendingGoal} : null,
       theme: settings.theme,
       startTab: settings.startTab,
       profile: { ...settings.profile },
@@ -152,6 +178,7 @@ $effect.root(() => {
       skin: settings.skin,
       title: settings.title,
       txTemplates: settings.txTemplates.map((t) => ({ ...t })),
+      lastFullExportAt: settings.lastFullExportAt,
       lastBackupAt: settings.lastBackupAt,
       assetSort: settings.assetSort,
       liabilitySort: settings.liabilitySort,
@@ -238,7 +265,7 @@ export function addTemplate(t: Omit<TxTemplate, "id">): string {
   const name = t.name.trim();
   if (!name) return "";
   const amount = t.amount != null && t.amount > 0 ? t.amount : null;
-  const dup = settings.txTemplates.find((x) => x.kind === t.kind && x.name === name && x.amount === amount);
+  const dup = settings.txTemplates.find((x) => x.kind === t.kind && x.name === name && x.amount === amount && x.note === (t.note?.trim() ?? ''));
   if (dup) return dup.id;
   const id = `tpl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   settings.txTemplates.push({ id, kind: t.kind, name, amount, note: t.note?.trim() ?? "" });
@@ -252,13 +279,13 @@ export function removeTemplate(id: string): void {
 // ── 备份时间戳 ──
 /** 导出成功后调用,记下"上次备份"时间。 */
 export function markBackupNow(): void {
-  settings.lastBackupAt = new Date().toISOString();
+  settings.lastFullExportAt = new Date().toISOString();
 }
 
 /** 距上次备份的天数;从未备份返回 null。 */
 export function daysSinceBackup(now = new Date()): number | null {
-  if (!settings.lastBackupAt) return null;
-  const t = new Date(settings.lastBackupAt).getTime();
+  if (!settings.lastFullExportAt) return null;
+  const t = new Date(settings.lastFullExportAt).getTime();
   if (!Number.isFinite(t)) return null;
   return Math.floor((now.getTime() - t) / 86_400_000);
 }

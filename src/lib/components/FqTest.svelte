@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AiSettings from "./AiSettings.svelte";
   import Sheet from "./Sheet.svelte";
   import FqEmblem from "./FqEmblem.svelte";
   import { store } from "../store.svelte";
@@ -171,7 +172,9 @@
   function closeCard() {
     onClose?.();
   }
+  let showAi = $state(false);
   function onKey(e: KeyboardEvent) {
+    if (showAi) return;
     if (open && stage === "result" && e.key === "Escape") closeCard();
   }
 
@@ -334,7 +337,7 @@
       <div class="flipinner">
         <!-- 正面:身份卡 -->
         <div class="face front">
-          <span class="cardkicker">FREEGRID · 财商人格</span>
+          <span class="cardkicker">财商人格</span>
           <div class="poster-glow"></div>
           <div class="poster-emblem"><FqEmblem code={result.code} size={144} animated /></div>
           <h2 class="poster-name">{result.name}</h2>
@@ -415,6 +418,8 @@
                 {#if aiErr}<p class="fq-ai-err">{aiErr}</p>{/if}
               {/if}
             </div>
+          {:else}
+            <button class="fq-ai-btn" onclick={() => (showAi = true)}>配置 AI 财商解读 ›</button>
           {/if}
 
           <div class="fq-actions">
@@ -427,7 +432,12 @@
   </div>
 {/if}
 
+{#if showAi && open}
+  <div class="fq-config"><AiSettings open onClose={() => (showAi = false)} /></div>
+{/if}
+
 <style>
+  .fq-config :global(.backdrop) {z-index:220}
   /* ── 介绍页 ── */
   .fq-intro {
     display: flex;

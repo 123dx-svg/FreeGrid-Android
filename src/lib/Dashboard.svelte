@@ -1,23 +1,56 @@
 <script lang="ts">
-  import { store, addExpense, addIncome, deleteTransaction } from "./store.svelte";
+  import { store, addExpense, addIncome, deleteTransaction, updateBucket } from "./store.svelte";
   import { deriveDashboard } from "./derive";
-  import { freedomUnitLabel, freedomDaysDisplay, GRID_UNIT_META } from "./freedom-math";
-  import { simOutcome, gridUnitFor, cellCountFor, blueCellsFor, simDemoTiming } from "./sim-demo";
+  import { freedomUnitLabel, GRID_UNIT_META } from "./freedom-math";
+  import { wholeDayDelta, formatSimDays, simOutcome, gridUnitFor, cellCountFor, blueCellsFor, simDemoTiming } from "./sim-demo";
   import { settings } from "./settings.svelte";
   import { quickAdd } from "./quickadd.svelte";
+  import { monthlyReview } from "./monthly-review";
+  import { market } from "./market.svelte";
+  import { portfolio, dayImpact, impactText, signed } from "./holdings";
+  import PortfolioPanel from "./components/PortfolioPanel.svelte";
+  import HoldingEditor from "./components/HoldingEditor.svelte";
+  import DataTools from "./components/DataTools.svelte";
   import Sheet from "./components/Sheet.svelte";
   import TxSheet from "./components/TxSheet.svelte";
   import Sparkline from "./components/Sparkline.svelte";
+  import FreedomOrbit from "./components/FreedomOrbit.svelte";
   import FreedomGrid from "./components/FreedomGrid.svelte";
   import SimDemoGrid from "./components/SimDemoGrid.svelte";
+  import SimulationCenter from "./components/SimulationCenter.svelte";
+  import PlanetNav, { type Destination } from "./components/PlanetNav.svelte";
+  import Settings from "./components/Settings.svelte";
+
+  let { onNavigate }: { onNavigate: (tab: string) => void } = $props();
+  let showNav = $state(false);
+  export function openNavigation() { showNav = true; }
+  let showSettings = $state(false);
+  function choose(target: Destination) {
+    showNav = false;
+    switch (target) {
+      case "expense": showExpense = true; break;
+      case "income": showIncome = true; break;
+      case "data": showData = true; break;
+      case "simulate": showCenter = true; break;
+      case "settings": showSettings = true; break;
+      default: onNavigate(target);
+    }
+  }
 
   const now = new Date();
   // 响应式:store 变(导入/记账/删除)→ vm 及所有派生量自动重算
   const vm = $derived(deriveDashboard(store, now));
 
-  // 真·空态:无交易且净值为 0 → 引导记第一笔。
-  // 必须连净值一起判 0,别只看 isInf —— "有资产、被动覆盖"也会 ∞,那是合法的财富自由态,不能误当空态。
-  const isEmpty = $derived(store.expenses.length === 0 && store.incomes.length === 0 && vm.netWorth === 0);
+  const investments = $derived(portfolio(store.assets.assetItems));
+  const investmentDays = $derived(dayImpact(vm,investments.change));
+  let showPortfolio = $state(false);
+  let editPosition = $state<{id:string|null}|null>(null);
+  let showData = $state(false);
+  let cashInput = $state<number | undefined>();
+  let showBalance = $state(false);
+  const isEmpty = $derived(!store.expenses.length && !store.incomes.length &&
+    !store.assets.assetItems.length && !store.assets.liabilityItems.length && !store.passiveSources.length &&
+    vm.needsBalance && !vm.netWorth);
 
   // ── 录入 sheet:金额/分类/备注/日期表单已抽到共享 TxSheet 组件 ──
   type TxValues = { amount: number; name: string; note: string; dateTime: Date };
@@ -30,7 +63,7 @@
   type Toast = { id: string; kind: "expense" | "income"; label: string };
   let toast = $state<Toast | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
-  const yuanAmt = (n: number) => "¥" + Math.round(n).toLocaleString("en-US");
+  const yuanAmt = (n: number) => "¥" + n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
   function showToast(t: Toast) {
     if (toastTimer) clearTimeout(toastTimer);
     toast = t;
@@ -44,17 +77,20 @@
 
   function submitExpense(v: TxValues) {
     const id = addExpense(v.amount, v.name, v.note, v.dateTime, v.dateTime);
+    if (!id) return;
     showToast({ id, kind: "expense", label: `${v.name} −${yuanAmt(v.amount)}` });
     showExpense = false;
   }
   function submitIncome(v: TxValues) {
     const id = addIncome(v.amount, v.name, false, v.note, v.dateTime, v.dateTime);
+    if (!id) return;
     showToast({ id, kind: "income", label: `${v.name} +${yuanAmt(v.amount)}` });
     showIncome = false;
   }
 
   // 桌面图标长按快捷方式 → 打开对应记账 Sheet
   $effect(() => {
+    if (quickAdd.action) showNav = false;
     if (quickAdd.action === "expense") {
       showExpense = true;
       quickAdd.action = null;
@@ -65,6 +101,7 @@
   });
 
   // 模拟一笔(只预览,不写账本 — 对齐 iOS SimulateSheet)
+  let showCenter = $state(false);
   let showSim = $state(false);
   // 自由天数科普弹窗
   let showExplain = $state(false);
@@ -76,6 +113,7 @@
   const simOut = $derived(
     simOutcome({
       lockedAssets: vm.lockedAssets,
+      liabilities: vm.liabilities,
       cash: vm.cash,
       totalExpenses: vm.totalExpenses,
       trackDays: vm.trackDays,
@@ -94,34 +132,32 @@
   const killRows = $derived.by<KillRow[]>(() => {
     const o = simOut;
     const amt = simAmount ?? 0;
+    const change = wholeDayDelta(o.currentFreedom, o.newFreedom);
+    const delta = change == null ? "—" : (change > 0 ? "+" : "") + change + " 天";
     if (simMode === "expense") {
-      const loss = Number.isFinite(o.currentFreedom) ? o.currentFreedom - o.newFreedom : 0;
       return [
-        { label: "KILL 1 净值", from: yuan(o.currentNW), to: yuan(o.newNW), delta: "−" + yuan(amt) },
+        { label: "净值", from: yuan(o.currentNW, 2), to: yuan(o.newNW, 2), delta: "−" + yuan(amt, 2) },
         {
-          label: "KILL 2 日均",
-          from: yuan(o.currentAvg, 1),
+          label: "日均",
+          from: yuan(o.currentAvg, 2),
           to: yuan(o.newAvg, 2),
           delta: "+" + yuan(o.newAvg - o.currentAvg, 2),
         },
         {
-          label: "KILL 3 自由天数",
-          from: freedomDaysDisplay(o.currentFreedom),
-          to: freedomDaysDisplay(o.newFreedom),
-          delta: Number.isFinite(o.currentFreedom) ? "−" + Math.round(loss) + " 天" : "—",
+          label: "自由天数",
+          from: formatSimDays(o.currentFreedom),
+          to: formatSimDays(o.newFreedom),
+          delta,
         },
       ];
     }
-    const gain =
-      Number.isFinite(o.currentFreedom) && Number.isFinite(o.newFreedom) ? o.newFreedom - o.currentFreedom : 0;
     return [
-      { label: "GAIN 1 净值", from: yuan(o.currentNW), to: yuan(o.newNW), delta: "+" + yuan(amt) },
+      { label: "净值", from: yuan(o.currentNW, 2), to: yuan(o.newNW, 2), delta: "+" + yuan(amt, 2) },
       {
-        label: "GAIN 2 自由天数",
-        from: freedomDaysDisplay(o.currentFreedom),
-        to: freedomDaysDisplay(o.newFreedom),
-        delta:
-          Number.isFinite(o.currentFreedom) && Number.isFinite(o.newFreedom) ? "+" + Math.round(gain) + " 天" : "—",
+        label: "自由天数",
+        from: formatSimDays(o.currentFreedom),
+        to: formatSimDays(o.newFreedom),
+        delta,
       },
     ];
   });
@@ -176,16 +212,12 @@
   const unitLabel = $derived(freedomUnitLabel(vm.unit));
   // 网格用它自己的档位(∞ 态 hero 单位=天,但网格档位=年,标签须跟网格走)
   const gridUnitLabel = $derived(freedomUnitLabel(vm.grid.unit));
-  const kicker = $derived(
-    vm.unit === "day" ? "FREEDOM DAYS" : vm.unit === "month" ? "FREEDOM MONTHS" : "FREEDOM YEARS"
-  );
-
   const isInf = $derived(!Number.isFinite(vm.freedomDays));
   const weeks = $derived(Math.max(0, vm.history.length - 1));
 
   function fmtDeplete(d: Date | null): string {
     if (!d) return "";
-    return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+    return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
   }
 
   const dailyStr = $derived(vm.dailyBurn.toFixed(1));
@@ -203,11 +235,13 @@
     }
     return sum;
   });
+  const goalRemaining = $derived(settings.spendingGoal ? monthlyReview(store.expenses, settings.spendingGoal, now).remaining : null);
   const todayPct = $derived(vm.dailyBurn > 0 ? Math.max(0.04, Math.min(1, todaySpending / vm.dailyBurn)) : 0);
   const todayDeltaText = $derived.by(() => {
     if (vm.dailyBurn === 0) return "等待日均数据,先记几笔";
     if (todaySpending === 0) return "今日尚未消费 👍";
     const diffPct = Math.round(Math.abs(1 - todaySpending / vm.dailyBurn) * 100);
+    if (diffPct === 0) return "今日支出与日均基本持平";
     if (todaySpending > vm.dailyBurn) {
       return `高于日均 ${diffPct}% · 多花 ¥${(todaySpending - vm.dailyBurn).toFixed(1)}`;
     }
@@ -217,12 +251,10 @@
 
   // ── 财务状态:求生 / 临界 ──
   const isSurvival = $derived(vm.state === "survival");
+  const orbitSky = $derived(settings.dashboardSky === "orbit");
+  // 余额尚未确认时不把临时现金数额画成自由天数。
+  const orbitGrid = $derived(vm.ready ? vm.grid : { ...vm.grid, count:0, blueDays:0, yellowDays:0 });
   const isWarning = $derived(vm.state === "warning");
-  const survivalNumber = $derived(vm.shortfall > 0 ? yuan(vm.shortfall) : "见底");
-  // 求生大数字按字符长度自适应字号,避免大额缺口(如 ¥1,234,567)溢出屏幕
-  const survivalFont = $derived(
-    survivalNumber.length <= 5 ? 104 : survivalNumber.length <= 8 ? 76 : survivalNumber.length <= 11 ? 54 : 42
-  );
   // 回正进度 = 手上的钱(资产+现金)覆盖负债的比例;补满即净值回正、脱离求生。
   // 用"覆盖率"而非"缺口÷一个月净烧"—— 后者在负债很大时永远接近 0、记收入/加资产都推不动;
   // 覆盖率则对 记收入(现金↑)/ 加资产 / 还债(负债↓)都即时响应,不受负债绝对值大小影响。
@@ -253,9 +285,9 @@
   }
 
   const LAYOUT_PRESETS = [
-    { id: "default", label: "默认", order: ["grid", "stats", "actions", "today"] },
+    { id: "default", label: "网格优先", order: ["grid", "stats", "actions", "today"] },
     { id: "data", label: "数据优先", order: ["stats", "grid", "today", "actions"] },
-    { id: "quick", label: "记账优先", order: ["actions", "grid", "stats", "today"] },
+    { id: "quick", label: "记账优先 · 默认", order: ["actions", "grid", "stats", "today"] },
   ];
   function applyPreset(o: string[]) {
     settings.dashboardOrder = [...o];
@@ -274,7 +306,17 @@
   }
 </script>
 
-<div class="dash">
+{#snippet standalonePlanet()}
+  {#if settings.dashboardSky === "orbit"}
+    <button class="standalone-planet" aria-haspopup="dialog" onclick={() => (showNav = true)}>
+      <FreedomOrbit grid={orbitGrid} days={vm.freedomDays} />
+      <span>轻点星球打开导航</span>
+    </button>
+  {/if}
+{/snippet}
+
+<div class="dash" class:navigating={showNav}>
+  <header class="page-head"><h1>自由仪表盘</h1></header>
   {#if toast}
     <div class="rec-toast" class:income={toast.kind === "income"} role="status">
       <svg viewBox="0 0 24 24" class="rt-ic"><path d="M5 13l4 4L19 7" /></svg>
@@ -282,37 +324,51 @@
       <button class="rt-undo" onclick={undoLast}>撤销</button>
     </div>
   {/if}
-  <header class="page-head">
-    <p class="kicker">DASHBOARD</p>
-    <h1>自由仪表盘</h1>
-  </header>
-
+  {#if settings.spendingGoal && goalRemaining != null}
+    <p class="onboard-hint">{settings.spendingGoal.category} · 本月{goalRemaining >= 0 ? "还可花" : "已超出"} {yuanAmt(Math.abs(goalRemaining))}</p>
+  {/if}
   {#if isEmpty}
     <!-- ───── 空态引导(无数据时,替代 hero / grid / stats)───── -->
-    <section class="vault-card onboard">
-      <span class="kicker">WELCOME</span>
-      <h2 class="onboard-title">记下<span class="accent">第一笔</span>,点亮你的自由</h2>
-      <p class="onboard-sub">自由日记 把你的资产换算成「还能自由多少天」——像经营公司一样经营你的人生。先记一笔支出或收入,仪表盘和格子就会亮起来。</p>
+    <section class="vault-card onboard" class:planet={orbitSky}>
+      {@render standalonePlanet()}
+      <h2 class="onboard-title">记下<span class="accent">第一笔</span>，点亮你的自由</h2>
+      <p class="onboard-sub">先记一笔，余额稍后再填。</p>
       <div class="onboard-actions">
         <button class="vbtn flame" onclick={() => (showExpense = true)}>− 记支出</button>
         <button class="vbtn sky" onclick={() => (showIncome = true)}>+ 记收入</button>
       </div>
-      <p class="onboard-hint">已有备份或想从别的记账 app 迁入?到「自检 → 个人档案·设置 → 数据」里导入。</p>
-    <p class="onboard-hint">记着记着还能解锁:财商人格测试、个人经营年报、经营等级与外观 —— 都在底部「自检 / 流水」里。</p>
+      <button class="vbtn ghost" onclick={() => (showData = true)}>导入账单或恢复备份</button>
     </section>
+  {:else if !vm.ready}
+    <section class="vault-card ledger-summary" class:planet={orbitSky}>
+      {@render standalonePlanet()}
+      <span class="kicker">今日支出</span>
+      <h2 class="num">{yuanAmt(todaySpending)}</h2>
+      <p>已记 {store.expenses.length + store.incomes.length} 笔 · {vm.needsExpense ? "还没有支出记录" : "日均支出 " + yuanAmt(vm.dailyBurn)}</p>
+    </section>
+    <div class="act-pair">
+      <button class="vbtn flame" onclick={() => (showExpense = true)}>− 记支出</button>
+      <button class="vbtn sky" onclick={() => (showIncome = true)}>+ 记收入</button>
+    </div>
+    {#if vm.needsBalance}
+      <button class="balance-link" onclick={() => (showBalance = true)}>设置余额，查看自由天数 ›</button>
+    {:else}
+      <p class="onboard-hint">当前净值 {yuanAmt(vm.netWorth)} · 记下日常支出后开始估算自由天数</p>
+    {/if}
   {:else}
 
   <!-- ───── Hero ───── -->
-  <section class="vault-card hero" class:glow={true}>
+  <section class="vault-card hero glow" class:planet={orbitSky} class:still={settings.dashboardSky === "still"}>
     <button class="hero-help" onclick={() => (showExplain = true)} aria-label="自由天数怎么算">?</button>
-    <!-- 暗色 hero 流星层(移植 iOS MeteorLayer),纯 CSS,亮色自动隐藏 -->
-    <div class="meteors" aria-hidden="true">
-      <span class="meteor" style="top:8%; left:14%; animation-duration:3.4s; animation-delay:0s"></span>
-      <span class="meteor" style="top:2%; left:46%; animation-duration:4.6s; animation-delay:1.1s"></span>
-      <span class="meteor" style="top:20%; left:30%; animation-duration:3.0s; animation-delay:2.3s"></span>
-      <span class="meteor" style="top:-4%; left:66%; animation-duration:5.2s; animation-delay:0.7s"></span>
-      <span class="meteor" style="top:14%; left:80%; animation-duration:3.8s; animation-delay:3.1s"></span>
-    </div>
+    {#if settings.dashboardSky === "meteors"}
+      <div class="meteors" aria-hidden="true">
+        <span class="meteor" style="top:8%; left:14%; animation-duration:3.4s; animation-delay:0s"></span>
+        <span class="meteor" style="top:2%; left:46%; animation-duration:4.6s; animation-delay:1.1s"></span>
+        <span class="meteor" style="top:20%; left:30%; animation-duration:3.0s; animation-delay:2.3s"></span>
+        <span class="meteor" style="top:-4%; left:66%; animation-duration:5.2s; animation-delay:0.7s"></span>
+        <span class="meteor" style="top:14%; left:80%; animation-duration:3.8s; animation-delay:3.1s"></span>
+      </div>
+    {/if}
     <!-- 星点夜空层(纯 CSS,深浅双主题;轻微闪烁) -->
     <div class="stars" aria-hidden="true">
       <span class="star s2" style="top:10%; left:6%; animation-duration:4.2s; animation-delay:0.0s"></span>
@@ -336,27 +392,39 @@
       <span class="star s1" style="top:70%; left:92%; animation-duration:4.3s; animation-delay:3.6s"></span>
       <span class="star s2" style="top:90%; left:84%; animation-duration:5.0s; animation-delay:0.8s"></span>
     </div>
+    {#snippet orbit()}
+      {#if orbitSky}
+        <button class="planet-seat" aria-label="点财富星球打开导航" aria-haspopup="dialog" onclick={() => (showNav = true)}>
+          <FreedomOrbit grid={vm.grid} days={vm.freedomDays} move={investments.change} revision={market.pulse} />
+        </button>
+      {/if}
+    {/snippet}
     <div class="hero-main">
-      {#if isSurvival}
-        <span class="kicker survival-k">SURVIVAL · 求生模式</span>
-        {#if vm.shortfall > 0}<p class="hero-relabel">回正还需</p>{/if}
-        <div class="hero-number num survival" style="font-size:{survivalFont}px">{survivalNumber}</div>
-        <p class="hero-sub">净值已<span class="accent">见底</span> — 先回正,才谈自由</p>
-        <p class="hero-caption survival-cap">日均失血 ¥{dailyStr} · 先止血 / 开源</p>
-      {:else if isInf}
-        <span class="kicker">{kicker}</span>
-        <div class="hero-number num inf">{vm.freedomDaysDisplay}</div>
+      <div class="hero-title">自由天数 <span>按 {vm.trackDays} 天记录估算</span></div>
+      {#if isInf}
+        <div class="hero-number num inf">{vm.freedomDaysDisplay}{@render orbit()}</div>
         <p class="hero-sub">你已<span class="accent">财富</span>自由</p>
-        <p class="hero-caption moss">按当前日均消费,被动已覆盖</p>
+        <p class="hero-caption moss">被动收入已覆盖日常支出</p>
       {:else}
-        <span class="kicker">{kicker}{#if isWarning} · 临界{/if}</span>
-        <div class="hero-number num">{vm.freedomDaysDisplay}</div>
-        <p class="hero-sub">你的<span class="accent">自由</span> 还能撑这么多{unitLabel}</p>
-        {#if isWarning}
-          <p class="hero-caption warn-cap">⚠ 只够撑 {vm.freedomDaysDisplay} 天,注意开源</p>
+        <div class="hero-number num" class:long={vm.freedomDaysDisplay.length >= 4} class:extended={vm.freedomDaysDisplay.length >= 5}>{vm.freedomDaysDisplay}{@render orbit()}</div>
+        {#if vm.freedomDays < 1}
+          <p class="hero-sub">可用的完整<span class="accent">自由天数</span></p>
+        {:else}
+          <p class="hero-sub">你的<span class="accent">自由</span>还能撑这么多{vm.unit === "month" ? "个月" : unitLabel}</p>
+        {/if}
+        {#if isSurvival || isWarning}
+          <button class="health-alert" onclick={() => onNavigate("assets")}>
+            {isSurvival ? (vm.shortfall > 0 ? "净值缺口 " + yuan(vm.shortfall, 2) : "净值为零") : "剩余不足" + (vm.freedomDays < 1 ? " 1 天" : "两周")} · 核对资产 ›
+          </button>
         {:else if vm.depleteDate}
           <p class="hero-caption">约 {fmtDeplete(vm.depleteDate)} 见底</p>
         {/if}
+      {/if}
+      {#if investments.positions.length}
+        <button class="market-link" class:loss={investments.change<0} onclick={()=>showPortfolio=true}>
+          <span>{market.message ? "较昨收 · 缓存" : "较昨收"} {signed(investments.change)}</span>
+          <strong>{investmentDays==null ? "持仓详情" : "自由 "+impactText(investmentDays)} ›</strong>
+        </button>
       {/if}
     </div>
 
@@ -366,13 +434,13 @@
           {@const up = vm.delta.delta >= 0}
           <div class="trend" class:up class:down={!up}>
             <span class="tri">{up ? "▲" : "▼"}</span>
-            <span class="num">{up ? "+" : ""}{vm.delta.delta} d · {weeks}w</span>
+            <span class="num">{up ? "+" : ""}{vm.delta.delta} 天 · {weeks} 周</span>
           </div>
         {/if}
         {#if vm.history.length >= 3}
           <div class="spark-block">
             <div class="spark-cap">
-              <span>{weeks} 周以来的自由天数</span>
+              <span>近 {weeks} 周的自由天数</span>
               {#if vm.delta}<span class="num">{vm.delta.start} → {vm.delta.end}</span>{/if}
             </div>
             <Sparkline values={vm.history.map((h) => h.freedomDays)} height={56} />
@@ -399,6 +467,7 @@
 
   {#each order as id (id)}
     <div
+      role="group"
       class="dblock"
       class:editing={editLayout}
       onpointerdown={id !== "actions" ? lpDown : undefined}
@@ -415,23 +484,22 @@
 
       {#if id === "grid"}
         {#if isSurvival}
-          <!-- ───── 求生:回正进度回血条(替代空网格)───── -->
-          <section class="vault-card recover-card">
-            <div class="card-head">
-              <span class="kicker">回正进度 · 已覆盖 {Math.round(recoverPct * 100)}%</span>
-              <span class="muted num">缺口 {survivalNumber}</span>
-            </div>
-            <div class="recover-bar">
-              <div class="recover-fill" style="width:{Math.round(recoverPct * 100)}%"></div>
-            </div>
-            <p class="recover-note">手上的钱(资产 + 现金)补到覆盖负债就脱离求生 · <b>记收入 / 加资产 / 还债</b>都在推进回正。</p>
-          </section>
+          {#if vm.liabilities > 0 || vm.cash < 0}
+            <section class="vault-card recover-card">
+              <div class="card-head">
+                <span class="kicker">负债覆盖率 {Math.round(recoverPct * 100)}%</span>
+              </div>
+              <div class="recover-bar">
+                <div class="recover-fill" style="width:{Math.round(recoverPct * 100)}%"></div>
+              </div>
+            </section>
+          {/if}
         {:else}
           <!-- ───── Freedom Grid ───── -->
           <section class="vault-card">
             <div class="card-head">
-              <span class="kicker">FREEDOM GRID</span>
-              <span class="muted num">{vm.grid.count} {gridUnitLabel}</span>
+              <span class="kicker">自由网格</span>
+              <span class="muted num">{vm.grid.count} 格{vm.grid.isOverflow ? " · 已满格" : vm.grid.unit === "year" ? " · 仅显示整年" : ""}</span>
             </div>
             <div class="grid-wrap">
               <FreedomGrid grid={vm.grid} />
@@ -439,7 +507,7 @@
             <div class="legend">
               <span class="lg"><i class="dot gold"></i>资产</span>
               <span class="lg"><i class="dot blue"></i>现金</span>
-              <span class="muted spacer">每格 = 1 {gridUnitLabel}自由</span>
+              <span class="muted spacer">每格代表 1 {gridUnitLabel}</span>
             </div>
           </section>
         {/if}
@@ -449,20 +517,17 @@
           <div class="vault-card stat">
             <div class="stat-num num">{dailyStr}</div>
             <hr class="hairline soft" />
-            <span class="kicker">DAILY</span>
-            <span class="stat-sub">元/天</span>
+            <span class="stat-sub">日均支出（元）</span>
           </div>
           <div class="vault-card stat">
             <div class="stat-num num">{passiveStr}</div>
             <hr class="hairline soft" />
-            <span class="kicker">PASSIVE</span>
             <span class="stat-sub">被动覆盖</span>
           </div>
           <div class="vault-card stat">
             <div class="stat-num num">{vm.trackDays}</div>
             <hr class="hairline soft" />
-            <span class="kicker">TRACK</span>
-            <span class="stat-sub">天追踪</span>
+            <span class="stat-sub">记账天数</span>
           </div>
         </section>
       {:else if id === "actions"}
@@ -472,7 +537,7 @@
             <button class="vbtn flame" onclick={() => (showExpense = true)}>− 记支出</button>
             <button class="vbtn sky" onclick={() => (showIncome = true)}>+ 记收入</button>
           </div>
-          <button class="vbtn ghost act-sim" onclick={() => (showSim = true)}>⚡ 模拟一笔 · 看决策影响 →</button>
+          <button class="vbtn ghost act-sim" onclick={() => (showCenter = true)}>模拟中心 ›</button>
         </section>
       {:else if id === "today"}
         <!-- ───── 今日 vs 日均(移植 iOS)───── -->
@@ -480,7 +545,7 @@
           <div class="today-row">
             <div class="today-side">
               <div class="today-num num">¥{todaySpending.toFixed(1)}</div>
-              <span class="kicker">TODAY</span>
+              <span class="kicker">今日支出</span>
             </div>
             <div class="today-bar">
               <div class="today-fill" style="width:{Math.round(todayPct * 100)}%"></div>
@@ -488,7 +553,7 @@
             </div>
             <div class="today-side right">
               <div class="today-num num muted">¥{vm.dailyBurn.toFixed(1)}</div>
-              <span class="kicker">AVG</span>
+              <span class="kicker">日均支出</span>
             </div>
           </div>
           <p class="today-delta" class:good={todayUnder && todaySpending > 0}>{todayDeltaText}</p>
@@ -503,13 +568,42 @@
   {/if}
 </div>
 
+{#if showPortfolio}
+  <Sheet open title="投资对自由时间的影响" onClose={()=>showPortfolio=false}>
+    <PortfolioPanel edit={id=>editPosition={id}} />
+  </Sheet>
+  {#if editPosition}<HoldingEditor id={editPosition.id} onClose={()=>editPosition=null}/>{/if}
+{/if}
+{#if showNav}
+  <PlanetNav grid={orbitGrid} days={vm.freedomDays} still={settings.dashboardSky === "still"}
+    onChoose={choose} onClose={() => (showNav = false)} />
+{/if}
+{#if showSettings}
+  <Settings open onClose={() => (showSettings = false)} />
+{/if}
+
+<Sheet open={showBalance} title="设置当前余额" onClose={() => (showBalance = false)}>
+  <label class="fg-label" for="remaining">当前现金余额（元）</label>
+  <input class="fg-input num" id="remaining" type="number" min="0" step="0.01" inputmode="decimal" placeholder="填收支后的余额，可填 0" bind:value={cashInput} />
+  <p class="onboard-hint">按当前余额校准，刚记的收支不会重复计算。以后记账会自动更新余额。</p>
+  <button class="fg-btn" disabled={cashInput == null || !Number.isFinite(cashInput) || cashInput < 0}
+    onclick={() => { if (cashInput != null && updateBucket("cash", cashInput)) { cashInput = undefined; toast = null; showBalance = false; } }}>确认余额</button>
+</Sheet>
+
+<Sheet open={showData} title="数据 · 备份与导入" wide onClose={() => (showData = false)}>
+  <DataTools />
+</Sheet>
+
 <!-- ───── 记支出 / 记收入 sheet(共享 TxSheet)───── -->
 <TxSheet open={showExpense} kind="expense" onClose={() => (showExpense = false)} onSubmit={submitExpense} />
 <TxSheet open={showIncome} kind="income" onClose={() => (showIncome = false)} onSubmit={submitIncome} />
 
 <!-- ───── 自由天数科普 sheet ───── -->
 <Sheet open={showExplain} title="自由天数怎么算" onClose={() => (showExplain = false)}>
-  <p class="ex-lead">「自由天数」= 如果今天起没有收入,只靠现有身家,还能撑多少天。数字越大,你离「不为钱工作」越近。</p>
+  {#if orbitSky}
+    <p class="ex-lead">星环外圈与下方网格一一对应，金点代表资产，蓝点代表现金。{isInf ? "被动收入已覆盖支出，因此以满环显示。" : "每个光点代表 1 " + gridUnitLabel + "。"}</p>
+  {/if}
+  <p class="ex-lead">「自由天数」= 如果从今天起没有工资等主动收入，按当前净值、已记日均消费和预计被动收入，还能维持多少天。数字越大,你离「不为钱工作」越近。</p>
   <div class="ex-formula">
     <span class="ex-f-line">自由天数 = 净值 ÷ (日均消费 − 日均被动收入)</span>
   </div>
@@ -517,27 +611,29 @@
     <div class="ex-num"><span class="ex-k">净值</span><span class="ex-v num">{yuan(vm.netWorth)}</span></div>
     <div class="ex-num"><span class="ex-k">日均消费</span><span class="ex-v num">{yuan(vm.dailyBurn, 1)}</span></div>
     <div class="ex-num"><span class="ex-k">日均被动</span><span class="ex-v num">{yuan(vm.dailyPassive, 1)}</span></div>
-    <div class="ex-num hl"><span class="ex-k">= 自由天数</span><span class="ex-v num">{isInf ? "∞" : `${Math.round(vm.freedomDays).toLocaleString("en-US")} 天`}{#if !isInf && vm.unit !== "day"} · ≈ {vm.freedomDaysDisplay} {unitLabel}{/if}</span></div>
+    <div class="ex-num hl"><span class="ex-k">= 自由天数</span><span class="ex-v num">{isInf ? "∞" : `${Math.floor(vm.freedomDays).toLocaleString("en-US")} 天`}{#if !isInf && vm.unit !== "day"} · ≈ {vm.freedomDaysDisplay} {unitLabel}{/if}</span></div>
   </div>
   <p class="ex-levers-t">三个能拉长它的杠杆</p>
   <ul class="ex-levers">
     <li><b>多攒净值</b> — 每存下一笔,跑道就更长。</li>
-    <li><b>压低日均</b> — 少花一点,自由天数立刻变多(试试「模拟一笔」)。</li>
+    <li><b>压低日均</b> — 少花一点,自由天数立刻变多(试试「模拟中心」)。</li>
     <li><b>加被动收入</b> — 房租/分红/利息覆盖日常,被动追平消费时即「财富自由 ∞」。</li>
   </ul>
 </Sheet>
 
+{#if showCenter}
+  <SimulationCenter onClose={() => showCenter = false} onTransaction={() => showSim = true} />
+{/if}
 <!-- ───── 模拟一笔 sheet(只预览,不写账本)───── -->
 <Sheet
   open={showSim}
-  title="模拟决策"
+  title="单笔收支"
   wide
   onClose={() => {
     showSim = false;
     resetSim();
   }}
 >
-  <p class="sim-banner">不会扣资产,不会写入账本 — 只看这一笔对自由天数的传导。</p>
   <div class="fg-field">
     <span class="fg-label">类型</span>
     <div class="fg-seg">
@@ -562,7 +658,7 @@
   {#if simValid}
     <!-- 戴维斯三杀 / 自由增长 预览 -->
     <div class="sim-card" class:income={simMode === "income"}>
-      <span class="kicker">{simMode === "expense" ? "戴维斯三杀预览" : "自由增长预览"}</span>
+      <span class="kicker">{simMode === "expense" ? "支出影响" : "收入影响"}</span>
       <div class="kill-rows">
         {#each killRows as r (r.label)}
           <div class="kill-row">
@@ -574,9 +670,6 @@
           </div>
         {/each}
       </div>
-      <p class="sim-caption">
-        {simMode === "expense" ? "这笔消费对自由天数的传导效应。" : "这笔收入对自由天数的回血效应。"}
-      </p>
     </div>
 
     <!-- 格子推演 -->
@@ -619,16 +712,41 @@
 </Sheet>
 
 <style>
+  .standalone-planet {
+    position:relative;
+    display:flex;
+    justify-content:center;
+    align-items:flex-end;
+    width:100%;
+    height:174px;
+    margin:-10px 0 10px;
+    background:none;
+    padding:0;
+    border:0;
+    cursor:pointer;
+    color:var(--sky-deep);
+    font-size:13px;
+  }
+  .standalone-planet :global(.orbit) {right:50%;top:43%;transform:translate(50%,-50%) scale(1.06)}
+  .standalone-planet span {position:relative}
+  .hero .standalone-planet {z-index:1}
+  .onboard,.ledger-summary {overflow:hidden}
+  .ledger-summary {padding:24px}
+  .ledger-summary h2 {margin:8px 0;font-size:40px;font-weight:500;overflow-wrap:anywhere}
+  .ledger-summary p {color:var(--ink-muted);font-size:14px;margin:0}
+  .balance-link {min-height:44px;background:none;border:0;color:var(--sky-deep);font-size:14px;cursor:pointer}
+  .hero-help::after {content:"";position:absolute;inset:-9px}
   /* ── 记完顶部弹 toast ── */
   .rec-toast {
     position: fixed;
-    top: calc(env(safe-area-inset-top, 0px) + 12px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 82px);
     left: 50%;
     transform: translateX(-50%);
     z-index: 200;
     display: flex;
     align-items: center;
     gap: var(--sp-sm);
+    width: max-content;
     max-width: 92vw;
     padding: 10px 12px 10px 14px;
     border-radius: 999px;
@@ -689,16 +807,30 @@
     margin: 0 auto;
   }
 
-  .page-head {
-    margin-bottom: var(--sp-xs);
+  .page-head h1 {font:300 28px "Alibaba PuHuiTi 2",var(--font-rounded);margin:0}
+  .market-link {
+    position:relative;display:flex;align-items:center;justify-content:space-between;gap:6px;
+    min-height:44px;width:100%;margin-top:14px;border:1px solid var(--hairline-soft);
+    padding:8px 12px;border-radius:15px;color:var(--moss);background:color-mix(in srgb,currentColor 7%,var(--paper));
+    font:400 13px var(--font-rounded);cursor:pointer;flex-wrap:wrap;
   }
-  .page-head h1 {
-    font-size: 30px;
+  .market-link strong {font-weight:500}
+  .market-link.loss {color:var(--flame)}
+  .hero-title {
+    margin:0 0 6px;
+    display:flex; align-items:center; flex-wrap:wrap;gap:10px;
+    font:400 15px var(--font-rounded);
+    letter-spacing:.045em;
+  }
+  .hero-title span,.ledger-summary .kicker {font:400 12px/1.5 var(--font-rounded);color:var(--ink-muted);letter-spacing:.02em}
+  .hero-sub, .onboard-title {
+    font-family: "Alibaba PuHuiTi 2", var(--font-rounded);
+    font-weight: 200;
+  }
+  :global(:root[data-readable]) :is(.page-head h1,.hero-title, .hero-sub, .onboard-title) {
+    font-family: var(--font-rounded);
     font-weight: 500;
-    margin: 4px 0 0;
-    letter-spacing: -0.01em;
   }
-
   /* ── Hero ── */
   .hero {
     display: grid;
@@ -722,6 +854,54 @@
       color-mix(in srgb, var(--paper) 50%, transparent) 100%
     );
   }
+  .planet {
+    background:
+      radial-gradient(ellipse 48% 54% at 78% 21%,color-mix(in srgb,var(--sky) 15%,transparent),transparent),
+      radial-gradient(ellipse 52% 45% at 64% 7%,color-mix(in srgb,#7465e3 11%,transparent),transparent),
+      var(--mist);
+  }
+  :global(:root[data-theme="dark"]) .planet {
+    background:
+      radial-gradient(ellipse 52% 51% at 79% 22%,color-mix(in srgb,var(--sky) 16%,transparent),transparent),
+      radial-gradient(ellipse 50% 45% at 62% 1%,#5548a52b,transparent),
+      linear-gradient(156deg,#0c1422 0%,#10182a 56%,var(--mist) 91%);
+  }
+  .planet .hero-main {container-type:inline-size; min-width:0}
+  .planet .hero-number {position:relative;font-size:min(100px,31cqw)}
+  .planet .hero-number.long {font-size:min(86px,23cqw); line-height:1.3}
+  .planet .hero-number.extended {font-size:min(66px,18cqw); line-height:1.65}
+  .planet-seat {
+    position:absolute;
+    width:136px;
+    height:104px;
+    top:calc(50% - 52px);
+    right:0;
+    padding:0;
+    border:0;
+    border-radius:50%;
+    background:transparent;
+    cursor:pointer;
+    transition:scale .18s;
+  }
+  .planet-seat:focus-visible {outline:2px solid var(--sky-deep)}
+  @media (prefers-reduced-motion:no-preference) {
+    .planet-seat:active {scale:.92}
+  }
+  .dash.navigating :global(.orbit *) {animation-play-state:paused}
+  .planet .hero-sub, .planet .hero-side {position:relative}
+  @container (max-width: 305px) {
+    .planet-seat {transform:scale(.84); transform-origin:100% 50%}
+  }
+  @container (max-width: 260px) {
+    .planet-seat {transform:scale(.67)}
+  }
+  @container (max-width: 210px) {
+    .planet-seat {transform:scale(.52)}
+  }
+  .hero.still .stars, .hero.still .star, .hero.planet .stars, .hero.planet .star {
+    animation:none;
+  }
+  .hero.still .star, .hero.planet .star {opacity:.45}
   /* ── 星点夜空层(深浅双主题 + 视差漂移 + 多档闪烁)── */
   .stars {
     position: absolute;
@@ -876,123 +1056,31 @@
   .hero-number.inf {
     color: var(--moss);
   }
+  .hero-sub, .onboard-title {
+    line-height: 1.55;
+    letter-spacing: .055em;
+    color: color-mix(in srgb, var(--ink) 78%, var(--ink-muted));
+    margin: var(--sp-sm) 0 0;
+  }
   .hero-sub {
-    font-size: 22px;
-    font-weight: 300;
-    color: var(--ink);
-    margin: var(--sp-xs) 0 0;
+    font-size: 20px;
   }
   .accent {
-    font-family: ui-serif, Georgia, "Songti SC", "STSong", serif;
-    font-style: italic;
     color: var(--sky-deep);
-    padding: 0 1px;
   }
   .hero-caption {
     font-size: 13px;
-    color: var(--ink-faint);
-    margin: var(--sp-sm) 0 0;
+    letter-spacing: .025em;
+    line-height: 1.5;
+    color: var(--ink-muted);
+    margin: var(--sp-xs) 0 0;
   }
   .hero-caption.moss {
     color: var(--moss);
   }
 
   /* ── 求生 / 临界 hero ── */
-  .survival-k {
-    color: var(--mode-accent, var(--flame));
-    letter-spacing: 0.12em;
-  }
-  .hero-relabel {
-    font-size: 13px;
-    color: var(--ink-faint);
-    margin: var(--sp-sm) 0 -6px;
-  }
-  .hero-number.survival {
-    color: var(--mode-accent, var(--flame));
-    white-space: nowrap;
-    line-height: 1.05;
-    letter-spacing: -0.02em;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .hero-caption.survival-cap {
-    color: var(--mode-accent, var(--flame));
-  }
-  .hero-caption.warn-cap {
-    color: var(--sky-deep);
-  }
-
-  /* 求生:星光熄灭(静态暗红点)+ 流星转余烬上飘 + 炉火辉光 */
-  :global(:root[data-mode="survival"]) .stars {
-    animation: none;
-  }
-  :global(:root[data-mode="survival"]) .star {
-    animation: none;
-    background: color-mix(in srgb, var(--flame) 62%, #5a241c);
-    box-shadow: none;
-    opacity: 0.3;
-    transform: none;
-  }
-  :global(:root[data-mode="survival"]) .star:nth-child(3n) {
-    opacity: 0.12;
-  }
-  :global(:root[data-mode="survival"]) .meteor {
-    /* 复用流星元素,但改成圆形余烬颗粒上飘(无头尾方向问题) */
-    width: 3.5px;
-    height: 3.5px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--flame) 88%, #ffcf87);
-    box-shadow: 0 0 6px 1px color-mix(in srgb, var(--flame) 60%, transparent);
-    filter: none;
-    animation-name: ember-rise;
-  }
-  @keyframes ember-rise {
-    0% {
-      opacity: 0;
-      transform: translate(0, 30px) scale(0.6);
-    }
-    20% {
-      opacity: 1;
-    }
-    75% {
-      opacity: 0.75;
-    }
-    100% {
-      opacity: 0;
-      transform: translate(-16px, -130px) scale(1.05);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    :global(:root[data-mode="survival"]) .meteor {
-      animation: none;
-      opacity: 0;
-    }
-  }
-  :global(:root[data-mode="survival"]) .hero::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 72%;
-    pointer-events: none;
-    z-index: 0;
-    background: radial-gradient(
-      130% 88% at 50% 114%,
-      color-mix(in srgb, var(--flame) 50%, transparent) 0%,
-      color-mix(in srgb, var(--flame) 22%, transparent) 38%,
-      transparent 66%
-    );
-  }
-  /* 求生态:内容抬到辉光之上,避免被 ::after 盖住 */
-  :global(:root[data-mode="survival"]) .hero-main,
-  :global(:root[data-mode="survival"]) .hero-side {
-    position: relative;
-    z-index: 1;
-  }
-
-  /* ── 回正回血条卡 ── */
+  .health-alert { min-height:44px; color:var(--flame); font-size:13px; cursor:pointer; background:none; border:0; padding:0; }
   .recover-card {
     display: flex;
     flex-direction: column;
@@ -1015,16 +1103,6 @@
       transition: none;
     }
   }
-  .recover-note {
-    font-size: 13px;
-    line-height: 1.55;
-    color: var(--ink-muted);
-    margin: 0;
-  }
-  .recover-note b {
-    color: var(--ink);
-  }
-
   .hero-side {
     display: flex;
     flex-direction: column;
@@ -1253,16 +1331,6 @@
   }
 
   /* ── 模拟 sheet ── */
-  .sim-banner {
-    font-size: 13px;
-    color: var(--sky-deep);
-    background: color-mix(in srgb, var(--sky) 10%, transparent);
-    border: 1px solid color-mix(in srgb, var(--sky) 30%, transparent);
-    border-radius: 12px;
-    padding: 10px 12px;
-    margin: 0 0 var(--sp-lg);
-  }
-  /* 模拟预览卡(戴维斯三杀 / 格子推演 共用底座) */
   .sim-card {
     display: flex;
     flex-direction: column;
@@ -1303,11 +1371,6 @@
   }
   .sim-card.income .kill-delta {
     color: var(--sky-deep);
-  }
-  .sim-caption {
-    font-size: 12px;
-    color: var(--ink-faint);
-    margin: 2px 0 0;
   }
   /* 格子推演 */
   .demo-head {
@@ -1385,11 +1448,7 @@
     padding: var(--sp-3xl) var(--sp-2xl);
   }
   .onboard-title {
-    font-size: 28px;
-    font-weight: 300;
-    color: var(--ink);
-    letter-spacing: -0.01em;
-    margin: var(--sp-xs) 0 0;
+    font-size: clamp(18px, 5.1vw, 22px);
   }
   .onboard-sub {
     font-size: 15px;

@@ -1,21 +1,26 @@
 <script lang="ts">
-  import { store, deleteTransaction, updateTransaction } from "./store.svelte";
+  import { tick } from "svelte";
+  import { store, deleteTransactions, updateTransaction, cashSum } from "./store.svelte";
+  import { imeSafe } from "./ime";
   import Sheet from "./components/Sheet.svelte";
   import TxSheet from "./components/TxSheet.svelte";
   import DonutChart from "./components/DonutChart.svelte";
   import BarChart from "./components/BarChart.svelte";
   import SpendingCalendar from "./components/SpendingCalendar.svelte";
-  import LevelCard from "./components/LevelCard.svelte";
-  import SpendSimSheet from "./components/SpendSimSheet.svelte";
+  import AiSettings from "./components/AiSettings.svelte";
   import { reached } from "./level.svelte";
-  import { buildAnnualReport, buildNarrative, availableYears, type Scope, type Quarter, type Slice } from "./annual";
+  import { buildAnnualReport, availableYears, type Scope, type Quarter, type Slice } from "./annual";
   import { deriveDashboard } from "./derive";
   import { assetTypeColor, liabilityTypeColor } from "./categoryColors";
   import { markBadgeEvent } from "./achievements.svelte";
   import { aiReady, cacheGet, cacheSet, cacheGetAt, aiConfig } from "./ai/config.svelte";
   import { chat, fmtCost } from "./ai/llm";
   import { annualMessages } from "./ai/prompts";
-  import { profileSummary } from "./settings.svelte";
+  import PeriodPicker from "./components/PeriodPicker.svelte";
+  import FlowRing from "./components/FlowRing.svelte";
+  import { flowSlices, monthId, monthSummary, type FlowKind, type FlowView } from "./flow-summary";
+  import { monthlyReview } from "./monthly-review";
+  import { profileSummary, settings } from "./settings.svelte";
 
   // ── 数据:中央响应式 store,本屏只做合并/排序/分组,不碰任何 freedom-math ──
   // 归一成扁平交易形状,行模板单分支即可
@@ -27,6 +32,7 @@
     date: Date;
     createdAt: Date; // 含时间(到分),用于行内显示具体时间
     amount: number; // 正数,符号由 kind 决定
+    affectsCash?: boolean;
     category?: string; // 仅支出,用于二级筛选
   };
 
@@ -39,6 +45,7 @@
       date: e.date,
       createdAt: e.createdAt,
       amount: e.amount,
+      affectsCash: e.affectsCash,
       category: e.category,
     })),
     ...store.incomes.map((i) => ({
@@ -49,19 +56,100 @@
       date: i.date,
       createdAt: i.createdAt,
       amount: i.amount,
+      affectsCash: i.affectsCash,
     })),
   ]);
 
-  // ── 财年口径(经营概览 + 明细列表共享)──
+  const today = new Date();
+  let { view = $bindable() }: { view: FlowView } = $props();
+  const currentMonth = monthId(today);
+  const period = $derived(view.month ?? currentMonth);
+  const months = $derived([...new Set([currentMonth, period, ...allTx.map(t => monthId(t.date))])]
+    .filter(m => m <= currentMonth).sort((a,b) => b-a));
+  const monthText = (m: number) => Math.floor(m/12) + " 年 " + (m%12+1) + " 月";
+  const monthOptions = $derived(months.map(m => ({value:String(m), label:monthText(m)})));
+  const month = $derived(monthSummary(allTx, period, today));
+  const review = $derived(period === currentMonth ? monthlyReview(store.expenses, settings.spendingGoal, today) : null);
+  const slices = $derived(flowSlices(month.rows, view.kind));
+  const active = $derived(slices.find(s => s.key === view.selected));
+  const filtered = $derived(view.allDates ? allTx
+    : month.rows.filter(t => t.kind === view.kind && (!active || active.names.includes(t.name))));
+  const change = $derived.by(() => {
+    if (period !== currentMonth) return null;
+    if (view.kind === "expense") return review?.change ?? null;
+    const previous = store.incomes.reduce((sum, t) => monthId(t.date) === period - 1 && t.date.getDate() <= today.getDate()
+      ? sum + Math.round(t.amount * 100) : sum, 0);
+    return previous > 0 ? (Math.round(month.income * 100) - previous) / 100 : null;
+  });
+  // 仅展开明细后排序，收起时只计数。
+  const matches = $derived.by(() => {
+    const key = view.query.trim().toLowerCase().replace(/[,¥]/g, "");
+    const list = key ? filtered.filter(t => [t.name, t.note, t.amount.toFixed(2), fmtDate(t.date)]
+      .some(value => value.toLowerCase().includes(key))) : filtered;
+    if (!view.expanded) return list;
+    return [...list].sort((a,b) => +b.date - +a.date || +b.createdAt - +a.createdAt);
+  });
+  function selectCategory(key: string | null) {
+    view.selected = view.selected === key ? null : key;
+    view.allDates = false;
+    view.query = "";
+    view.limit = 25;
+  }
+  function setMonth(id: number) {
+    view.month = id === currentMonth ? null : id;
+    selectedDay = null;
+    selectCategory(null);
+  }
+  function setKind(kind: FlowKind) {
+    if (kind === view.kind && !view.allDates && !active) return;
+    view.kind = kind;
+    selectCategory(null);
+  }
+  function setRange(allDates: boolean) {
+    view.allDates = allDates;
+    view.selected = null;
+    view.limit = 25;
+  }
+  const kindText = $derived(view.kind === "expense" ? "支出" : "收入");
+  const detailsLabel = $derived(view.allDates ? "全部流水" : active ? active.label + "明细" : kindText + "记录");
+  let details: HTMLButtonElement;
+  async function toggleRecords() {
+    view.expanded = !view.expanded;
+    if (!view.expanded) return;
+    await tick();
+    const main = details.closest("main");
+    if (main && details.getBoundingClientRect().top > main.clientHeight * .5) {
+      main.scrollTo({
+        top:main.scrollTop + details.getBoundingClientRect().top - main.getBoundingClientRect().top - main.clientHeight * .32,
+        behavior:matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
+      });
+    }
+  }
+  const deleteDelta = $derived.by(() => {
+    if (!pendingDelete) return 0;
+    const ids = new Set(pendingDelete.ids);
+    return cashSum(allTx.filter(t => ids.has(t.id))) * (pendingDelete.kind === "income" ? -1 : 1);
+  });
+  let undo = $state<(() => boolean) | null>(null);
+  let undoTimer: ReturnType<typeof setTimeout>;
+  let resultText = $state("");
+  function offerUndo(label: string, restore: () => boolean) {
+    clearTimeout(undoTimer);
+    resultText = label;
+    undo = restore;
+    undoTimer = setTimeout(() => { resultText = ""; undo = null; }, 5000);
+  }
+  function undoChange() {
+    if (undo?.()) resultText = "";
+    else resultText = "账本已变化或保存失败，请核对流水";
+    undo = null;
+  }
+
+  // 报告按所选月份所在年份打开，报告内切换年份不影响总览。
   const years = $derived(availableYears(store.expenses, store.incomes));
   // 默认口径 = 最近有数据的年;用户切换后以用户选择为准
   let userScope = $state<Scope | null>(null);
   const scope = $derived<Scope>(userScope ?? (years.length ? years[0] : "all"));
-  const yearOptions = $derived<{ value: Scope; label: string }[]>([
-    { value: "all", label: "全部" },
-    ...years.map((y) => ({ value: y as Scope, label: String(y) })),
-  ]);
-
   let selectedDay = $state<Date | null>(null);
   const dayTxs = $derived.by(() => {
     if (!selectedDay) return [] as typeof allTx;
@@ -113,7 +201,10 @@
     pendingDelete = g;
   }
   function confirmDelete() {
-    if (pendingDelete) for (const id of pendingDelete.ids) deleteTransaction(id, pendingDelete.kind);
+    if (!pendingDelete) return;
+    const restore = deleteTransactions(pendingDelete.ids, pendingDelete.kind);
+    if (!restore) return;
+    offerUndo("已删除 " + pendingDelete.count + " 笔", restore);
     pendingDelete = null;
   }
   function cancelDelete() {
@@ -132,7 +223,7 @@
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   }
   function openEdit(id: string, kind: "expense" | "income") {
-    const t = dayTxs.find((x) => x.id === id && x.kind === kind);
+    const t = allTx.find((x) => x.id === id && x.kind === kind);
     if (!t) return;
     // 以"归档自然日(date)"为准的日期,时刻沿用 createdAt —— 避免 date/createdAt 因时区/序列化分叉时把这笔挪到别的一天
     const dt = new Date(
@@ -146,7 +237,11 @@
     else expandedKey = expandedKey === g.key ? null : g.key;
   }
   function saveEdit(v: { amount: number; name: string; note: string; dateTime: Date }) {
-    if (editing) updateTransaction(editing.id, editing.kind, v);
+    if (!editing) return;
+    const {id, kind, initial} = editing;
+    const isPassive = kind==="income" ? store.incomes.find(i=>i.id===id)?.isPassive : undefined;
+    if (!updateTransaction(id, kind, v)) return;
+    offerUndo("已修改流水", () => !!updateTransaction(id, kind, {...initial,isPassive}));
     editing = null;
   }
   function askDeleteSingle(t: (typeof allTx)[number]) {
@@ -154,7 +249,7 @@
   }
 
   // ════════════════ 个人经营年报(实时 $derived,读 store)════════════════
-  // 年份口径(years/scope/yearOptions)已上移到顶部 allTx 之后,供明细列表共享。
+
 
   // ── 报告口径:年 / 季(季报 Lv.3 解锁)──
   let reportPeriod = $state<"year" | "quarter">("year");
@@ -180,7 +275,7 @@
     if (reportPeriod === "quarter") return buildAnnualReport(data, { y: scopeYear - 1, q: reportQuarter });
     return typeof scope === "number" ? buildAnnualReport(data, scope - 1) : null;
   });
-  const narrative = $derived(buildNarrative(report, prevReport));
+
   // AI 解读专用的往期同比(不受 Lv.5 UI 门控;供「综合分析」用)
   const aiPrevReport = $derived.by(() => {
     const data = { expenses: store.expenses, incomes: store.incomes, passiveSources: store.passiveSources, assets: store.assets };
@@ -228,24 +323,44 @@
       }))
       .sort((a, b) => b.pct - a.pct);
   });
-  // 省钱模拟用:日均净烧 + 各支出类目的月均金额(取自当前 scope 的年报聚合)
-  const spendDailyNetBurn = $derived(Math.max(0, vm.dailyBurn - vm.dailyPassive));
-  const spendCats = $derived(
-    report.expenseSlices
-      .filter((s) => s.value > 0)
-      .map((s) => ({ name: s.name, monthly: s.value / Math.max(1, report.monthsSpan) }))
-      .sort((a, b) => b.monthly - a.monthly)
-      .slice(0, 5)
-  );
-  let showSpendSim = $state(false);
+  let showAi = $state(false);
+  const reportMonths = $derived(reportPeriod === "quarter" ? report.monthly.slice((reportQuarter-1)*3,reportQuarter*3) : report.monthly);
+  const reportOptions = $derived.by(() => {
+    const list = [{value:"all",label:"全部年份"}];
+    for (const year of years) {
+      list.push({value:String(year),label:year+" 年"});
+      if (!reached(3)) continue;
+      for (const q of [1,2,3,4]) {
+        if (year*12+(q-1)*3 <= currentMonth) list.push({value:year+"-"+q,label:year+" 年第 "+q+" 季度"});
+      }
+    }
+    return list;
+  });
+  function choosePeriod(value:string) {
+    const [y,q] = value.split("-");
+    userScope = y === "all" ? "all" : Number(y);
+    reportPeriod = q ? "quarter" : "year";
+    if (q) reportQuarter = Number(q) as Quarter;
+    reportTab = "data";
+    advOpen = false;
+  }
 
   let showReport = $state(false);
+  let countedReport = $state(false);
+  $effect(() => {
+    if (showReport && !countedReport && !awaitingSettlement && (report.cost || report.revenue)) {
+      countedReport = true;
+      markBadgeEvent("viewed_annual");
+    }
+  });
   let reportTab = $state<"data" | "story">("data");
   let advOpen = $state(false);
   // 打开年报:解锁「年度回望」徽章
   function openReport() {
+    const year = Math.floor(period / 12);
+    userScope = years.includes(year) ? year : null;
+    countedReport = false;
     showReport = true;
-    markBadgeEvent("viewed_annual");
   }
   // 关闭年报时复位到默认(数据看板 · 进阶收起)
   $effect(() => {
@@ -376,13 +491,12 @@
   // 数据看板 · 速览一句大白话总结
   const heroLine = $derived.by(() => {
     const r = report;
-    const period = r.isQuarter ? "本季度" : "今年";
-    if (r.net >= 0) {
-      const m = r.emergencyMonths;
-      const tail = Number.isFinite(m) && m >= 1 ? `,大约够 ${Math.round(m)} 个月的开销` : "";
-      return `${period}攒下 ${yuan0(r.net)}${tail} 👍`;
-    }
-    return `${period}花得比赚得多,透支了 ${yuan0(Math.abs(r.net))},得留意了`;
+    if (r.net < 0) return `支出比收入多 ${yuan0(Math.abs(r.net))}`;
+    if (!r.avgMonthlyCost) return "这段时间没有支出记录";
+    const monthsCovered = r.net / r.avgMonthlyCost;
+    return monthsCovered >= 1
+      ? `结余可支付约 ${Number(monthsCovered.toFixed(1))} 个月的平均开销`
+      : `结余相当于月均支出的 ${Math.round(monthsCovered * 100)}%`;
   });
 
   // 数据看板 · 折叠「进阶指标」+ 大白话注解
@@ -403,13 +517,12 @@
   <!-- ───── Header ───── -->
   <header class="page-head">
     <div class="head-text">
-      <p class="kicker">HISTORY</p>
-      <h1>收支流水</h1>
+      <h1>收支总览</h1>
     </div>
     <div class="head-actions">
       <button class="report-btn" onclick={openReport}>
         <svg viewBox="0 0 24 24" class="rep-ic"><path d="M5 3h10l4 4v14H5zM15 3v4h4M8 13h8M8 17h5M8 9h3" /></svg>
-        <span>年报</span>
+        <span>财务报告</span>
       </button>
       <button class="cal-btn" aria-label="消费日历" title="消费日历" onclick={() => (showCalendar = true)}>
         <svg viewBox="0 0 24 24" class="cal-ic">
@@ -421,59 +534,82 @@
     </div>
   </header>
 
-  <!-- ───── 经营概览卡(实时)───── -->
-  {#if report.cost > 0 || report.revenue > 0}
-    <section class="ov vault-card">
-      <div class="ov-head">
-        <p class="kicker">经营概览 · {report.settled ? "已结算" : "实时"}</p>
-        <div class="ov-years">
-          {#each yearOptions as y (y.label)}
-            <button class="ov-year" class:on={scope === y.value} onclick={() => (userScope = y.value)}>{y.label}</button>
-          {/each}
-        </div>
-      </div>
+  <section class="vault-card month-summary">
+    <div class="period">
+      <span>{period === currentMonth ? "本月" : ""}结余</span>
+      <PeriodPicker title="收支月份" value={String(period)} options={monthOptions} choose={value => setMonth(Number(value))} />
+    </div>
+    <div class="balance num" class:negative={month.net < 0} class:long={money(month.net).length > 11}>
+      {month.net < 0 ? "−" : ""}¥{money(Math.abs(month.net))}
+    </div>
+    <div class="switcher" class:right={view.kind === "income"} role="group" aria-label="收支分类">
+      {#each ["expense", "income"] as kind}
+        {@const income = kind === "income"}
+        <button aria-pressed={view.kind === kind} onclick={() => setKind(income ? "income" : "expense")}>
+          <span>{income ? "收入" : "支出"}</span>
+          <strong class="num">¥{money(income ? month.income : month.expense)}</strong>
+        </button>
+      {/each}
+    </div>
+    {#key period + view.kind}
+      <FlowRing {slices} {active} kind={view.kind} onSelect={selectCategory} />
+    {/key}
+    {#if change !== null}
+      <p class="forecast">{kindText}较上月同期{change === 0 ? "持平" : (change > 0 ? "多 " : "少 ") + "¥" + money(Math.abs(change))}</p>
+    {/if}
+    {#if settings.spendingGoal && review?.remaining != null}
+      <p class="goal">{settings.spendingGoal.category}目标 ¥{money(settings.spendingGoal.limit)} · {review.remaining >= 0 ? "还可花" : "已超出"} ¥{money(Math.abs(review.remaining))}
+        <button class="review-action" onclick={() => (settings.spendingGoal = null)}>取消目标</button>
+      </p>
+    {/if}
+  </section>
 
-      <div class="ov-kpis">
-        <div class="kpi">
-          <span class="kpi-label">营收</span>
-          <span class="kpi-val income num">{yuan0(report.revenue)}</span>
+  <section class="vault-card tx-list">
+    <button bind:this={details} class="disclose" aria-expanded={view.expanded} aria-controls="records" onclick={toggleRecords}>
+      <strong>{detailsLabel}</strong><span>{view.query.trim() ? "匹配 " : ""}{matches.length} 笔</span>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+    </button>
+    <div id="records" hidden={!view.expanded}>
+      {#if view.expanded}
+        <div class="tools">
+          <input class="fg-input" type="search" aria-label="搜索流水" placeholder="搜索备注、分类或金额"
+            value={view.query} use:imeSafe={(v) => { view.query = v; view.limit = 25; }} />
+          <button class="range" onclick={() => setRange(!view.allDates)}>{view.allDates ? "当月" + kindText : "全部流水"}</button>
         </div>
-        <div class="kpi">
-          <span class="kpi-label">经营成本</span>
-          <span class="kpi-val expense num">{yuan0(report.cost)}</span>
-        </div>
-        <div class="kpi">
-          <span class="kpi-label">净盈余</span>
-          <span class="kpi-val num">{netText(report.net)}</span>
-        </div>
-        <div class="kpi">
-          <span class="kpi-label">利润率</span>
-          <span class="kpi-val num">{pctText(report.margin)}</span>
-        </div>
-      </div>
+        {#if active}<button class="clear" onclick={() => selectCategory(null)}>清除分类筛选 ×</button>{/if}
+        {#each matches.slice(0, view.limit) as t (t.kind + t.id)}
+          <div class="dd-row tx-line" data-month={monthText(monthId(t.date))}>
+            <button class="dd-main" onclick={() => openEdit(t.id, t.kind)}>
+              <span class="dd-left">
+                <span class="row-name">{t.name}{t.note ? " · " + t.note : ""}</span>
+                <span class="row-note">{fmtDate(t.date)}{t.affectsCash === false ? " · 仅统计" : ""}</span>
+              </span>
+              <span class="row-amt num" class:income={t.kind === "income"} class:expense={t.kind === "expense"}>
+                {t.kind === "income" ? "+¥" : "−¥"}{money(t.amount)}
+              </span>
+            </button>
+          </div>
+        {:else}
+          <p class="tx-count">{view.query ? "没有匹配的流水，试试其他关键词" : allTx.length ? "这个月还没有" + kindText : "还没有流水，点小星球回首页记一笔吧"}</p>
+        {/each}
+        {#if matches.length > view.limit}
+          <button class="sim-btn" onclick={() => (view.limit += 50)}>查看更多流水</button>
+        {/if}
+      {/if}
+    </div>
+  </section>
 
-      <div class="ov-donuts">
-        <div class="ov-donut">
-          <p class="ov-sub">成本结构</p>
-          <DonutChart slices={report.expenseSlices} centerValue={yuan0(report.cost)} centerLabel="总成本" size={150} />
-        </div>
-        <div class="ov-donut">
-          <p class="ov-sub">营收构成</p>
-          <DonutChart slices={report.incomeSlices} centerValue={yuan0(report.revenue)} centerLabel="总营收" size={150} />
-        </div>
-      </div>
-
-      <button class="sim-btn" onclick={() => (showSpendSim = true)}>⚡ 省钱模拟 · 拿铁因子 →</button>
-    </section>
+  {#if resultText}
+    <div class="undo-line" role="status">{resultText}
+      {#if undo}<button onclick={undoChange}>撤销</button>{/if}
+    </div>
   {/if}
-
-  <SpendSimSheet open={showSpendSim} dailyNetBurn={spendDailyNetBurn} categories={spendCats} onClose={() => (showSpendSim = false)} />
 
   <!-- ───── 消费日历改到右上角「日历」按钮弹出(见下方 Sheet)───── -->
 
   <!-- ───── 消费日历 sheet(右上角日历按钮弹出)───── -->
   <Sheet open={showCalendar} title="消费日历" wide onClose={() => (showCalendar = false)}>
-    <SpendingCalendar expenses={store.expenses} bind:selected={selectedDay} />
+    <SpendingCalendar initialMonth={new Date(Math.floor(period / 12), period % 12, 1)} expenses={store.expenses} incomes={store.incomes} bind:selected={selectedDay} />
     {#if selectedDay}
       <div class="day-detail vault-card">
         <div class="dd-head">
@@ -541,44 +677,60 @@
     initial={editing?.initial}
     onClose={() => (editing = null)}
     onSubmit={saveEdit}
+    onDelete={() => {
+      const row = allTx.find(t => t.id === editing?.id && t.kind === editing?.kind);
+      if (row) { editing = null; askDeleteSingle(row); }
+    }}
   />
 
 
   <!-- ───── 个人经营年报 sheet ───── -->
-  <Sheet open={showReport} title={reportPeriod === "quarter" ? "个人经营季报" : "个人经营年报"} wide onClose={() => (showReport = false)}>
-    <!-- 年份切换 -->
-    <div class="rp-years">
-      {#each yearOptions as y (y.label)}
-        <button class="ov-year" class:on={scope === y.value} onclick={() => (userScope = y.value)}>{y.label}</button>
-      {/each}
+  <Sheet open={showReport} title="财务报告" wide onClose={() => (showReport = false)}>
+    <div class="period report-period">
+      时间范围
+      <PeriodPicker title="报告时间范围" options={reportOptions} choose={choosePeriod}
+        value={String(scope)+(reportPeriod === "quarter" ? "-"+reportQuarter : "")}
+        hint={reached(3) ? "" : "季度报告 · 3 级解锁"} />
     </div>
-
-    <!-- 年 / 季 报告口径(季报 Lv.3 解锁)-->
-    <div class="rp-period">
-      <button class="rp-per-btn" class:on={reportPeriod === "year"} onclick={() => (reportPeriod = "year")}>年报</button>
-      {#if reached(3)}
-        <button class="rp-per-btn" class:on={reportPeriod === "quarter"} onclick={() => (reportPeriod = "quarter")}>季报</button>
-      {:else}
-        <button class="rp-per-btn locked" disabled>季报 · Lv.3 🔒</button>
-      {/if}
-    </div>
-    {#if reportPeriod === "quarter"}
-      <div class="rp-quarters">
-        {#each [1, 2, 3, 4] as q (q)}
-          <button class="rp-q" class:on={reportQuarter === q} onclick={() => (reportQuarter = q as Quarter)}>Q{q}</button>
-        {/each}
-      </div>
-    {/if}
-
     {#if awaitingSettlement}
-      <div class="ms-empty">
-        <svg viewBox="0 0 24 24" class="ms-empty-ic"><path d="M12 7v5l3 2M4 12a8 8 0 1 0 2-5" /></svg>
-        <p class="ms-empty-title">还没到结算周期</p>
-        <p class="rp-await-hint">
-          本{reportPeriod === "quarter" ? "季度" : "年度"}尚未结束,{reportPeriod === "quarter" ? "季报" : "年报"}会在收官后生成。<br />
-          想回顾历史?切到已结束的{reportPeriod === "quarter" ? "季度(Q1/Q2…)" : "年份(2025 等)"}。
-        </p>
-      </div>
+      <section class="ov">
+        <p class="rp-await-hint">实时概览 · {reportPeriod === "quarter" ? "季" : "年"}末生成完整报告</p>
+        <div class="ov-kpis">
+          <div class="kpi">
+            <span class="kpi-label">收入</span>
+            <span class="kpi-val income num">{yuan0(report.revenue)}</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">支出</span>
+            <span class="kpi-val expense num">{yuan0(report.cost)}</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">结余</span>
+            <span class="kpi-val num">{netText(report.net)}</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">储蓄率</span>
+            <span class="kpi-val num">{report.revenue > 0 ? pctText(report.margin) : "—"}</span>
+          </div>
+        </div>
+
+        <BarChart data={reportMonths} />
+        <details class="breakdown"><summary>收支构成</summary>
+        <div class="ov-donuts">
+          <div class="ov-donut">
+            <p class="ov-sub">钱花在哪</p>
+            <DonutChart slices={report.expenseSlices} centerValue={yuan0(report.cost)} centerLabel="总支出" size={150} />
+          </div>
+          <div class="ov-donut">
+            <p class="ov-sub">钱从哪来</p>
+            <DonutChart slices={report.incomeSlices} centerValue={yuan0(report.revenue)} centerLabel="总收入" size={150} />
+          </div>
+        </div>
+        </details>
+        {#if !aiReady("annual")}
+          <button class="sim-btn" onclick={() => showAi = true}>配置 AI 报告解读 ›</button>
+        {/if}
+      </section>
     {:else if report.cost === 0 && report.revenue === 0}
       <div class="ms-empty">
         <svg viewBox="0 0 24 24" class="ms-empty-ic"><path d="M5 3h10l4 4v14H5zM15 3v4h4" /></svg>
@@ -586,26 +738,26 @@
       </div>
     {:else}
       <!-- 共享头部:门面 + 评级 -->
+      {#if !vm.needsBalance && report.expenseCount && report.incomeCount}
       <div class="rp-hero">
-        <p class="rp-cover-kicker">{reportPeriod === "quarter" ? "QUARTERLY" : "ANNUAL"} OPERATING REPORT · {report.yearLabel}</p>
-        <h2 class="rp-cover-title">{narrative.coverTitle}</h2>
+        <h2 class="rp-cover-title">{report.isQuarter ? "季度" : isAllYear ? "累计" : "年度"}财务健康</h2>
         <div class="rp-hero-rating">
           <span class="rp-rating-grade num">{report.health.rating}</span>
           <span class="rp-rating-score num">{report.health.score}<span class="rp-of">/100</span></span>
         </div>
       </div>
 
+      {/if}
       <!-- 两大板块 Tab -->
       <div class="rp-tabs" role="tablist">
-        <button class="rp-tab" class:on={reportTab === "data"} role="tab" aria-selected={reportTab === "data"} onclick={() => (reportTab = "data")}>📊 数据看板</button>
-        <button class="rp-tab" class:on={reportTab === "story"} role="tab" aria-selected={reportTab === "story"} onclick={() => (reportTab = "story")}>📖 {reportPeriod === "quarter" ? "季度解读" : "年度解读"}</button>
+        <button class="rp-tab" class:on={reportTab === "data"} role="tab" aria-selected={reportTab === "data"} onclick={() => (reportTab = "data")}>收支分析</button>
+        <button class="rp-tab" class:on={reportTab === "story"} role="tab" aria-selected={reportTab === "story"} onclick={() => (reportTab = "story")}>AI 解读</button>
       </div>
 
       {#key reportTab}
         <div class="rp-panel">
           {#if reportTab === "data"}
-            <!-- 经营等级 -->
-            <LevelCard />
+
             <!-- 全年速览 -->
             <div class="rp-glance">
               <div class="rp-gl">
@@ -624,9 +776,17 @@
                 <span class="rp-gl-val num" class:pos={report.net >= 0} class:neg={report.net < 0}>{yuan0(Math.abs(report.net))}</span>
               </div>
             </div>
-            <p class="rp-glance-sum">{heroLine}</p>
+            <p class="rp-glance-sum">{heroLine}
+              {#if prevReport && (prevReport.revenue || prevReport.cost)}
+                <br/>结余较去年同期 {netText(report.net - prevReport.net)}
+              {/if}
+            </p>
 
-            <!-- 钱花在哪 / 钱从哪来 -->
+            <div class="rp-block">
+              {#if isAllYear}<p class="rp-sec">各年同月合计</p>{/if}
+              <BarChart data={reportMonths} />
+            </div>
+            <details class="breakdown"><summary>收支构成</summary>
             <div class="rp-charts">
               <div class="rp-chart">
                 <p class="rp-sec">钱花在哪</p>
@@ -638,14 +798,10 @@
               </div>
             </div>
 
-            <!-- 每月进出 -->
-            <div class="rp-block">
-              <p class="rp-sec">每月进出 · 收入 × 支出</p>
-              <BarChart data={report.monthly} />
-            </div>
-
+            </details>
             <!-- 资产配置 / 负债构成(当前存量快照)-->
             {#if hasAllocation}
+              <details class="breakdown"><summary>当前资产与负债</summary>
               <div class="rp-charts">
                 {#if assetSlices.length > 0}
                   <div class="rp-chart">
@@ -660,13 +816,15 @@
                   </div>
                 {/if}
               </div>
+              </details>
             {/if}
 
             <!-- 钱主要花在这几处 -->
             {#if report.expenseSlices.length > 0}
               {@const maxV = report.expenseSlices[0].value}
+              <details class="breakdown"><summary>支出排行</summary>
               <div class="rp-block">
-                <p class="rp-sec">钱主要花在这几处</p>
+
                 <div class="rp-rank">
                   {#each report.expenseSlices as s (s.name)}
                     <div class="rp-rank-row">
@@ -680,6 +838,7 @@
                   {/each}
                 </div>
               </div>
+              </details>
             {/if}
 
             <!-- 进阶指标(Lv.4 小公司解锁 · 默认折叠) -->
@@ -723,10 +882,10 @@
           {:else}
             <!-- 解读:仅 AI,默认为空,需手动点击生成 -->
             {#if !aiReady("annual")}
-              <div class="rp-adv-locked">在「设置 · AI 助手」开启后,可让 AI 结合你的数据写一份专属{report.isQuarter ? "季度" : "年度"}解读 ✨</div>
+              <button class="sim-btn" onclick={() => showAi = true}>配置 AI 报告解读 ›</button>
             {:else}
               <div class="rp-block rp-ai">
-                <p class="rp-sec">✨ AI {report.isQuarter ? "季度" : "年度"}解读</p>
+                <p class="rp-sec">✨ AI {report.isQuarter ? "季度" : isAllYear ? "累计" : "年度"}解读</p>
                 {#if aiLetter}
                   {#each aiLetter.split(/\n+/) as para, i (i)}
                     <p class="rp-para">{para}</p>
@@ -736,8 +895,8 @@
                     <button class="rp-ai-regen" onclick={() => genLetter(true)} disabled={aiLetterLoading || regenCooldown}>{aiLetterLoading ? "生成中…" : regenCooldown ? "稍候…" : "重新生成"}</button>
                   </div>
                 {:else}
-                  <p class="rp-ai-lead">默认不生成。点下方按钮,让 AI 结合你本{report.isQuarter ? "季度" : "年度"}的数据写一份专属解读。</p>
-                  <button class="rp-ai-btn" onclick={() => genLetter(false)} disabled={aiLetterLoading}>{aiLetterLoading ? "AI 解读中…" : `✨ 生成${report.isQuarter ? "季度" : "年度"}解读`}</button>
+                  <p class="rp-ai-lead">点击生成后，将把所选时段的财务摘要发送给已配置的服务商。</p>
+                  <button class="rp-ai-btn" onclick={() => genLetter(false)} disabled={aiLetterLoading}>{aiLetterLoading ? "AI 解读中…" : `✨ 生成${report.isQuarter ? "季度" : isAllYear ? "累计" : "年度"}解读`}</button>
                   {#if aiLetterErr}<p class="rp-ai-err">{aiLetterErr}</p>{/if}
                 {/if}
               </div>
@@ -747,6 +906,8 @@
       {/key}
     {/if}
   </Sheet>
+
+  <AiSettings open={showAi} onClose={() => showAi = false} />
 
   <!-- ───── 删除二次确认 ───── -->
   <Sheet open={pendingDelete !== null} title="删除确认" onClose={cancelDelete}>
@@ -764,7 +925,7 @@
           <span class="dc-date num">{fmtDate(pendingDelete.date)}</span>
           {#if pendingDelete.count === 1 && pendingDelete.note}<span class="dc-note">{pendingDelete.note}</span>{/if}
         </div>
-        <p class="dc-warn">{pendingDelete.count > 1 ? "这几笔将一并从流水移除" : "删除后该笔将从流水移除"},净值随之回滚,此操作不可撤销。</p>
+        <p class="dc-warn">{pendingDelete.count > 1 ? "这几笔将一并从流水移除" : "删除后该笔将从流水移除"}。{deleteDelta === 0 ? "现金不变" : "现金将变为 ¥" + money(store.assets.cash + deleteDelta)}。</p>
         <div class="dc-actions">
           <button class="dc-btn cancel" onclick={cancelDelete}>取消</button>
           <button class="dc-btn confirm" onclick={confirmDelete}>确认删除</button>
@@ -775,6 +936,52 @@
 </div>
 
 <style>
+  .review-action {background:none;border:0;color:var(--sky-deep);font-size:14px;padding:6px;cursor:pointer}
+  .month-summary,.tx-list {padding:12px 19px 18px;border-radius:24px;border-color:var(--hairline-soft)}
+  .month-summary {
+    background:radial-gradient(ellipse at 0 0,color-mix(in srgb,var(--sky) 10%,transparent),transparent 56%),var(--mist);
+  }
+  .period,.disclose,.tools {display:flex;align-items:center}
+  .period {justify-content:space-between;color:var(--ink-muted);font-size:14px}
+  .report-period {margin-bottom:14px}
+  .disclose svg {flex:none;width:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+  .balance {font-size:clamp(32px,9vw,42px);font-weight:500;line-height:1.2;letter-spacing:-.035em;overflow-wrap:anywhere}
+  .balance.long {font-size:27px}
+  :global(:root[data-readable]) .page-head h1 {font:500 26px var(--font-rounded)}
+  :global(:root[data-readable]) .switcher button {font-size:15px}
+  .balance.negative {color:var(--flame)}
+  .switcher {margin:20px 0 14px;display:grid;grid-template-columns:1fr 1fr;padding:4px;isolation:isolate;border-radius:18px;background:var(--paper);position:relative}
+  .switcher::before {content:"";position:absolute;inset:4px auto 4px 4px;width:calc(50% - 4px);border-radius:14px;background:var(--mist2);box-shadow:0 1px 5px #0002,inset 0 0 0 1px var(--hairline);z-index:-1}
+  .switcher.right::before {transform:translateX(100%)}
+  .switcher button,.range,.clear,.disclose {font:inherit;background:transparent;color:inherit;border:0;cursor:pointer;padding:0}
+  .switcher button {padding:8px 4px;display:grid;gap:3px;font-size:13px;color:var(--ink-muted);min-width:0}
+  .switcher button[aria-pressed=true] {color:var(--ink)}
+  .switcher strong {font-size:18px;font-weight:500;overflow-wrap:anywhere;min-width:0}
+  .switcher button[aria-pressed=true] span,.range,.clear {color:var(--sky-deep)}
+  .forecast,.goal,.tx-count {font-size:13px;line-height:1.6;color:var(--ink-muted);margin:12px 0 0}
+  .forecast {border-top:1px solid var(--hairline);padding-top:13px}
+  .tx-list {padding:0 19px}
+  .disclose {gap:10px;min-height:66px;width:100%;text-align:left}
+  .disclose strong {font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .disclose span {margin-left:auto;white-space:nowrap;font-size:14px;color:var(--ink-muted)}
+  .disclose svg {color:var(--ink-muted)}
+  .disclose[aria-expanded=true] svg {transform:rotate(180deg)}
+  #records {padding-bottom:18px}
+  .tools {gap:12px;margin-bottom:8px}
+  .tools input {flex:1;min-width:0;font-size:14px}
+  .range,.clear {font-size:14px;min-height:44px}
+  .tx-line {border-bottom:1px solid var(--hairline-soft)}
+  @media(prefers-reduced-motion:no-preference) {
+    .switcher::before,.disclose svg {transition:transform .3s cubic-bezier(.2,.85,.25,1)}
+    #records:not([hidden]) {animation:reveal .2s ease-out}
+    @keyframes reveal {from {opacity:0;transform:translateY(-6px)}}
+  }
+  @media(min-width:721px){.hist {width:min(100%,640px)}}
+  .tx-list .row-name {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tx-list .row-note {font-size:12px}
+  .undo-line {position:fixed;bottom:calc(80px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);display:flex;gap:16px;align-items:center;z-index:9999;white-space:nowrap;background:var(--ink);color:var(--paper);border-radius:20px;padding:8px 18px;font-size:14px}
+  .undo-line button {color:inherit;background:none;border:none;text-decoration:underline;padding:6px}
+
   .hist {
     display: flex;
     flex-direction: column;
@@ -786,21 +993,22 @@
   /* ── Header ── */
   .page-head {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
     gap: var(--sp-lg);
     margin-bottom: var(--sp-xs);
   }
   .page-head h1 {
-    font-size: 30px;
-    font-weight: 500;
-    margin: 4px 0 0;
-    letter-spacing: -0.01em;
+    font-family:"Alibaba PuHuiTi 2",var(--font-rounded);
+    font-size:28px;
+    font-weight:200;
+    letter-spacing:.04em;
+    margin:0;
   }
   .cal-btn {
-    width: 38px;
-    height: 38px;
-    flex: 0 0 38px;
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
     border-radius: 999px;
     border: 1px solid var(--hairline);
     background: var(--mist);
@@ -1157,7 +1365,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 38px;
+    height: 44px;
     padding: 0 14px;
     border-radius: 999px;
     border: 1px solid var(--hairline);
@@ -1188,87 +1396,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-lg);
-    padding: var(--sp-xl);
+    padding: var(--sp-md) 0;
   }
-  .ov-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-md);
-    flex-wrap: wrap;
-  }
-  .ov-years,
-  .rp-years {
-    display: inline-flex;
-    gap: 2px;
-    padding: 3px;
-    border-radius: 999px;
-    border: 1px solid var(--hairline);
-    background: var(--mist2);
-    flex-wrap: nowrap;
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-  .ov-years::-webkit-scrollbar,
-  .rp-years::-webkit-scrollbar {
-    display: none;
-  }
-  .rp-years {
-    margin-bottom: var(--sp-lg);
-  }
-  /* 年 / 季 报告口径 */
-  .rp-period {
-    display: inline-flex;
-    gap: 2px;
-    padding: 3px;
-    border-radius: 999px;
-    background: var(--mist2);
-    border: 1px solid var(--hairline);
-    margin-bottom: var(--sp-md);
-  }
-  .rp-per-btn {
-    border: 0;
-    background: transparent;
-    color: var(--ink-muted);
-    font-family: var(--font-rounded);
-    font-size: 13px;
-    padding: 6px 18px;
-    border-radius: 999px;
-    cursor: pointer;
-  }
-  .rp-per-btn.on {
-    background: var(--sky-deep);
-    color: var(--paper);
-    font-weight: 600;
-  }
-  .rp-per-btn.locked {
-    color: var(--ink-ghost);
-    cursor: default;
-  }
-  .rp-quarters {
-    display: flex;
-    gap: 6px;
-    margin-bottom: var(--sp-md);
-  }
-  .rp-q {
-    flex: 1;
-    padding: 8px 0;
-    border-radius: 10px;
-    border: 1px solid var(--hairline);
-    background: var(--mist2);
-    color: var(--ink-muted);
-    font-family: var(--font-mono);
-    font-size: 13px;
-    cursor: pointer;
-  }
-  .rp-q.on {
-    background: color-mix(in srgb, var(--sky) 16%, transparent);
-    border-color: var(--sky);
-    color: var(--sky-deep);
-    font-weight: 700;
-  }
+  .breakdown {margin-top:12px;border-top:1px solid var(--hairline-soft)}
+  .breakdown summary {font-size:15px;cursor:pointer;padding:15px 0 5px;color:var(--ink)}
   .rp-adv-locked {
     font-size: 12.5px;
     color: var(--ink-faint);
@@ -1281,27 +1412,6 @@
   }
   .rp-adv-locked b {
     color: var(--sky-deep);
-  }
-  .ov-year {
-    flex-shrink: 0;
-    white-space: nowrap;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-weight: 500;
-    padding: 5px 12px;
-    border-radius: 999px;
-    border: 0;
-    background: transparent;
-    color: var(--ink-muted);
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-  .ov-year:hover {
-    color: var(--ink);
-  }
-  .ov-year.on {
-    background: var(--ink);
-    color: var(--paper);
   }
   .ov-kpis {
     display: grid;
@@ -1371,13 +1481,6 @@
   .rp-hero {
     text-align: center;
     padding: var(--sp-md) 0 var(--sp-lg);
-  }
-  .rp-cover-kicker {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    letter-spacing: 0.22em;
-    color: var(--ink-faint);
-    margin: 0 0 var(--sp-sm);
   }
   .rp-cover-title {
     font-size: 22px;
@@ -1726,15 +1829,7 @@
   }
 
   @media (max-width: 720px) {
-    .page-head h1 {
-      font-size: 26px;
-    }
-    .seg-btn {
-      padding: 7px 16px;
-    }
-    .list {
-      padding: var(--sp-xs) var(--sp-lg);
-    }
+
     .ov-kpis {
       grid-template-columns: repeat(2, 1fr);
     }

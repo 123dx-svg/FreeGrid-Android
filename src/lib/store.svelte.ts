@@ -7,11 +7,13 @@
 // · 隐私:只读写本机 localStorage,数据不离开浏览器。
 // ============================================================================
 
+import { validLedger, canRestoreLedger } from "./ledger-validation";
 import { makeDemoData } from "./demo";
-import { suggestCategory } from "./models";
+import { DIVIDEND, suggestCategory } from "./models";
 import type { Expense, Income, PassiveSource, UserAssets, BackupJSON, AssetItem, LiabilityItem } from "./models";
 import type { AssetCurrency, CnyRates } from "./currency";
-import { convertToCny } from "./currency";
+import { valuation, type Holding, type Quote } from "./holdings";
+import { convertToCny, localDayKey } from "./currency";
 import { exportBadgeMeta } from "./achievements.svelte";
 import { loadFqResult } from "./fq-test";
 
@@ -25,6 +27,7 @@ export const store = $state({
   assets: {
     lockedAssets: 0,
     cash: 0,
+    balanceConfirmed: false,
     liabilities: 0,
     assetItems: [] as AssetItem[],
     liabilityItems: [] as LiabilityItem[],
@@ -60,13 +63,21 @@ const parseISO = (s: string | null | undefined): Date => {
 // ============================================================================
 
 export function toBackup(): BackupJSON {
+  const unlinked = (rows: { affectsCash?: boolean }[]) =>
+    rows.flatMap((r, i) => r.affectsCash === false ? [i] : []);
   return {
+    app_meta: {
+      scope: "ledger",
+      balance_confirmed: store.assets.balanceConfirmed ?? true,
+      history_only: { expenses: unlinked(store.expenses), incomes: unlinked(store.incomes) },
+    },
     assets: {
       total: store.assets.lockedAssets + store.assets.cash,
       liabilities: store.assets.liabilities || undefined,
       updated_at: store.assets.updatedAt.toISOString(),
       asset_items: store.assets.assetItems.length
         ? store.assets.assetItems.map((a) => ({
+            holding: a.holding ? {...a.holding} : undefined,
             type: a.type,
             name: a.name || undefined,
             amount: a.amount,
@@ -92,6 +103,7 @@ export function toBackup(): BackupJSON {
       date: toYMD(i.date),
       note: i.note || undefined,
       is_passive: i.isPassive,
+      dividend_id: i.dividendId,
       created_at: i.createdAt.toISOString(),
     })),
     passive_sources: store.passiveSources.map((p) => ({
@@ -112,19 +124,25 @@ interface Parsed {
 /** 解析 BackupJSON → 领域模型。支出分类在导入边界归一(suggestCategory),对齐 iOS。
  *  净值:iOS 导出只存 total(丢了锁定/现金分桶)→ 全部落 cash(用户可再调拨)。 */
 export function fromBackup(json: BackupJSON): Parsed {
-  const expenses: Expense[] = (json.expenses ?? []).map((e) => ({
+  const history = json.app_meta?.history_only;
+  const historyExp = new Set(history?.expenses ?? []);
+  const historyInc = new Set(history?.incomes ?? []);
+  const expenses: Expense[] = (json.expenses ?? []).map((e, index) => ({
+    affectsCash: !historyExp.has(index),
     id: nid(),
     amount: e.amount,
-    category: suggestCategory(e.category).canonical,
+    category: json.app_meta?.scope ? e.category : suggestCategory(e.category).canonical,
     note: e.note ?? "",
     date: parseYMD(e.date) ?? new Date(),
     createdAt: parseISO(e.created_at),
   }));
-  const incomes: Income[] = (json.incomes ?? []).map((i) => ({
+  const incomes: Income[] = (json.incomes ?? []).map((i, index) => ({
+    affectsCash: !historyInc.has(index),
     id: nid(),
     amount: i.amount,
     source: i.source,
-    isPassive: !!i.is_passive,
+    isPassive: !!i.is_passive || i.source===DIVIDEND,
+    dividendId: typeof i.dividend_id==='string' ? i.dividend_id : undefined,
     note: i.note ?? "",
     date: parseYMD(i.date) ?? new Date(),
     createdAt: parseISO(i.created_at),
@@ -136,16 +154,13 @@ export function fromBackup(json: BackupJSON): Parsed {
     createdAt: new Date(),
   }));
 
-  // firstRecordDate:优先 JSON,否则取最早交易日
-  let frd = parseYMD(json.first_record_date);
-  if (!frd) {
-    const all = [...expenses, ...incomes].map((x) => x.date.getTime());
-    if (all.length) frd = new Date(Math.min(...all));
-  }
+  // 旧版可能保留了错误的起始日，按当前交易修正。
+  const frd = earliestDate(expenses, incomes);
   const total = json.assets?.total ?? 0;
   // 资产/负债明细(Android 扩展):有明细则用明细,总额由明细求和;无则回落旧逻辑(total→cash)
   const assetItems: AssetItem[] = (json.assets?.asset_items ?? []).map((a) => ({
     id: nid(),
+    holding: a.holding ? {...a.holding} : undefined,
     type: a.type || "其他",
     name: a.name ?? "",
     amount: Math.max(0, a.amount || 0),
@@ -170,7 +185,8 @@ export function fromBackup(json: BackupJSON): Parsed {
   const assets: UserAssets = {
     // 有资产明细:lockedAssets = 明细和,cash = total − 明细和(还原分桶);无明细:全落 cash(旧逻辑)
     lockedAssets: hasAssetItems ? lockedFromItems : 0,
-    cash: hasAssetItems ? Math.max(0, total - lockedFromItems) : total,
+    cash: hasAssetItems ? total - lockedFromItems : total,
+    balanceConfirmed: json.app_meta?.balance_confirmed ?? !!(frd || total || hasAssetItems || hasLiabItems || json.assets?.liabilities),
     liabilities: hasLiabItems ? liabFromItems : typeof json.assets?.liabilities === "number" ? Math.max(0, json.assets.liabilities) : 0,
     assetItems,
     liabilityItems,
@@ -184,10 +200,32 @@ export function fromBackup(json: BackupJSON): Parsed {
 // 持久化 + 初始化
 // ============================================================================
 
+export const saveStatus = $state({ error: "" });
 let _ready = false;
-function persist() {
-  if (!_ready) return;
+let committed: typeof store | undefined;
+// 复制会被原地修改的行。日期始终整值替换，回滚无需重建 ID。
+function copyLedger(source: typeof store) {
+  return {
+    seeded: source.seeded,
+    expenses: source.expenses.map(e => ({ ...e })),
+    incomes: source.incomes.map(i => ({ ...i })),
+    passiveSources: source.passiveSources.map(p => ({ ...p })),
+    assets: {
+      ...source.assets,
+      assetItems: source.assets.assetItems.map(a => ({ ...a, holding:a.holding ? {...a.holding} : undefined })),
+      liabilityItems: source.assets.liabilityItems.map(l => ({ ...l })),
+    },
+  };
+}
+function rollback() {
+  if (committed) apply(copyLedger(committed), committed.seeded);
+  if (_ready) saveStatus.error = "未能保存到账本，请检查设备空间后重试。";
+  return false;
+}
+function persist(): boolean {
+  if (!_ready) return rollback();
   try {
+    const next = copyLedger(store);
     localStorage.setItem(
       KEY,
       JSON.stringify({
@@ -198,8 +236,11 @@ function persist() {
         buckets: { lockedAssets: store.assets.lockedAssets, cash: store.assets.cash },
       })
     );
+    committed = next;
+    saveStatus.error = '';
+    return true;
   } catch {
-    /* 配额满等忽略 */
+    return rollback();
   }
 }
 
@@ -218,7 +259,7 @@ function applyEmpty() {
       expenses: [],
       incomes: [],
       passiveSources: [],
-      assets: { lockedAssets: 0, cash: 0, liabilities: 0, assetItems: [], liabilityItems: [], updatedAt: new Date(), firstRecordDate: null },
+      assets: { lockedAssets: 0, cash: 0, balanceConfirmed: false, liabilities: 0, assetItems: [], liabilityItems: [], updatedAt: new Date(), firstRecordDate: null },
     },
     false
   );
@@ -245,19 +286,18 @@ function demoRequested(): boolean {
 /** 一次性类目改名迁移:把已存的旧类目名就地改成新名(仅本机存档,不动导出格式)。 */
 function migrateCategories() {
   const RENAME: Record<string, string> = { 育儿: "日用" };
-  let changed = false;
   for (const e of store.expenses) {
     const to = RENAME[e.category];
     if (to) {
       e.category = to;
-      changed = true;
     }
   }
-  if (changed) persist();
+  // 水合期间不回写，下一次用户保存时一并持久化。
 }
 
 /** App 启动调用一次。有真实存档则水合;否则默认空白(只有 ?demo=1 才种演示数据)。 */
 export function initStore() {
+  _ready = false;
   let loaded = false;
   try {
     const raw = localStorage.getItem(KEY);
@@ -268,7 +308,8 @@ export function initStore() {
       if (parsed && parsed.seeded) {
         localStorage.removeItem(KEY);
       } else {
-        apply(fromBackup(parsed.data as BackupJSON), false);
+        if (!validLedger(parsed?.data)) throw Error("账本结构异常");
+        apply(fromBackup(parsed.data), false);
         restoreBuckets(parsed.buckets); // 本地保真:还原资产/现金分桶(fromBackup 默认全落 cash)
         migrateCategories(); // 旧类目改名(育儿→日用)
         migrateAssetsToItems(); // 旧单值资产/负债 → 明细项
@@ -277,7 +318,11 @@ export function initStore() {
       }
     }
   } catch {
-    /* 损坏存档忽略,落到空白 */
+    // 不用空白账本覆盖损坏的原始存档。
+    _ready = false;
+    committed = copyLedger(store);
+    saveStatus.error = "本机账本读取失败，已暂停写入。请用完整备份恢复。";
+    return;
   }
   if (!loaded) {
     if (demoRequested()) {
@@ -288,12 +333,14 @@ export function initStore() {
         true
       );
       _ready = true;
+      committed = copyLedger(store);
       return;
     }
     applyEmpty();
   }
   _ready = true;
-  persist();
+  saveStatus.error = "";
+  committed = copyLedger(store);
 }
 
 // ============================================================================
@@ -303,25 +350,28 @@ export function initStore() {
 function touch() {
   store.assets.updatedAt = new Date();
   store.seeded = false;
-  persist();
+  return persist();
+}
+
+function includeDate(date: Date) {
+  if (!store.assets.firstRecordDate || date < store.assets.firstRecordDate) store.assets.firstRecordDate = date;
 }
 
 export function addExpense(amount: number, category: string, note = "", date = new Date(), createdAt = new Date()) {
   const id = nid();
   store.expenses.push({ id, amount, category, note, date, createdAt });
   store.assets.cash -= amount;
-  if (!store.assets.firstRecordDate) store.assets.firstRecordDate = date;
-  touch();
-  return id;
+  includeDate(date);
+  return touch() ? id : null;
 }
 
-export function addIncome(amount: number, source: string, isPassive = false, note = "", date = new Date(), createdAt = new Date()) {
+export function addIncome(amount: number, source: string, isPassive = false, note = "", date = new Date(), createdAt = new Date(), dividendId?:string) {
+  if (dividendId && store.incomes.some(i=>i.dividendId===dividendId)) return null;
   const id = nid();
-  store.incomes.push({ id, amount, source, isPassive, note, date, createdAt });
+  store.incomes.push({ id, amount, source, dividendId, isPassive: isPassive || source===DIVIDEND, note, date, createdAt });
   store.assets.cash += amount;
-  if (!store.assets.firstRecordDate) store.assets.firstRecordDate = date;
-  touch();
-  return id;
+  includeDate(date);
+  return touch() ? id : null;
 }
 
 /** 编辑一笔:改 金额/分类|来源/备注/日期时间。现金按金额差修正(支出增→现金减,收入增→现金增),
@@ -329,12 +379,12 @@ export function addIncome(amount: number, source: string, isPassive = false, not
 export function updateTransaction(
   id: string,
   kind: "expense" | "income",
-  patch: { amount: number; name: string; note: string; dateTime: Date }
+  patch: { amount: number; name: string; note: string; dateTime: Date; isPassive?:boolean }
 ) {
   if (kind === "expense") {
     const e = store.expenses.find((x) => x.id === id);
     if (!e) return;
-    store.assets.cash += e.amount - patch.amount; // 支出增 → 现金减
+    if (e.affectsCash !== false) store.assets.cash += e.amount - patch.amount; // 支出增 → 现金减
     e.amount = patch.amount;
     e.category = patch.name;
     e.note = patch.note;
@@ -343,38 +393,58 @@ export function updateTransaction(
   } else {
     const i = store.incomes.find((x) => x.id === id);
     if (!i) return;
-    store.assets.cash += patch.amount - i.amount; // 收入增 → 现金增
+    if (i.affectsCash !== false) store.assets.cash += patch.amount - i.amount; // 收入增 → 现金增
     i.amount = patch.amount;
+    i.isPassive = patch.name===DIVIDEND || (patch.isPassive ?? (i.source!==DIVIDEND && i.isPassive));
     i.source = patch.name;
     i.note = patch.note;
     i.date = patch.dateTime;
     i.createdAt = patch.dateTime;
   }
   recomputeFirstRecordDate();
-  touch();
+  return touch();
 }
 
 /** 从现有全部交易重算最早记录日(编辑/删除改动了日期后调用)。 */
+function earliestDate(expenses: Expense[], incomes: Income[]) {
+  let first: Date | null = null;
+  for (const rows of [expenses, incomes]) {
+    for (const row of rows) if (!first || row.date < first) first = row.date;
+  }
+  return first;
+}
 function recomputeFirstRecordDate() {
-  const times = [...store.expenses, ...store.incomes].map((x) => x.date.getTime());
-  store.assets.firstRecordDate = times.length ? new Date(Math.min(...times)) : null;
+  store.assets.firstRecordDate = earliestDate(store.expenses, store.incomes);
 }
 
 export function deleteTransaction(id: string, kind: "expense" | "income") {
-  if (kind === "expense") {
-    const e = store.expenses.find((x) => x.id === id);
-    if (e) {
-      store.assets.cash += e.amount; // 还原现金
-      store.expenses = store.expenses.filter((x) => x.id !== id);
-    }
-  } else {
-    const i = store.incomes.find((x) => x.id === id);
-    if (i) {
-      store.assets.cash -= i.amount;
-      store.incomes = store.incomes.filter((x) => x.id !== id);
-    }
-  }
-  touch();
+  return deleteTransactions([id], kind);
+}
+
+// 同组只提交一次，失败时不会只删掉一部分。
+export function deleteTransactions(ids: string[], kind: "expense" | "income") {
+  const selected = new Set(ids);
+  const expenses = kind === "expense" ? store.expenses.filter(e => selected.has(e.id)) : [];
+  const incomes = kind === "income" ? store.incomes.filter(i => selected.has(i.id)) : [];
+  const delta = cashSum(expenses) - cashSum(incomes);
+  store.assets.cash += delta;
+  if (expenses.length) store.expenses = store.expenses.filter(e => !selected.has(e.id));
+  if (incomes.length) store.incomes = store.incomes.filter(i => !selected.has(i.id));
+  recomputeFirstRecordDate();
+  if (!touch()) return null;
+  const saved = committed;
+  return () => {
+    if (committed !== saved) return false;
+    store.expenses = [...store.expenses, ...expenses];
+    store.incomes = [...store.incomes, ...incomes];
+    store.assets.cash -= delta;
+    recomputeFirstRecordDate();
+    return touch();
+  };
+}
+
+export function cashSum(rows: { amount: number; affectsCash?: boolean }[]) {
+  return rows.reduce((sum, r) => sum + (r.affectsCash === false ? 0 : r.amount), 0);
 }
 
 /** 资产/负债总额 = 各自明细之和(明细是权威来源;净值/自由天数用这两个总额)。 */
@@ -421,6 +491,7 @@ export function updateAssetItem(
   const it = store.assets.assetItems.find((x) => x.id === id);
   if (!it) return;
   if (patch.type != null) it.type = patch.type;
+  if (patch.amount != null) delete it.holding;
   if (patch.amount != null) it.amount = Math.max(0, patch.amount);
   if (patch.name != null) it.name = patch.name.trim();
   if (patch.rate != null) it.rate = Math.max(0, patch.rate);
@@ -430,7 +501,47 @@ export function updateAssetItem(
   touch();
 }
 
+// 持仓估值仅更新资产快照，保留现金和流水。编辑时按 ID 替换，避免重复计入。
+export function saveHolding(id:string | null, data:Holding, rates:CnyRates|null, name:string) {
+  const value = valuation(data, rates);
+  if (!value) return false;
+  const current = store.assets.assetItems.find(a=>a.id === id);
+  if (id && !current) return false;
+  const old=current?.holding;
+  if (old && old.code===data.code) {
+    // 同一天多次调仓只保存第一次修改前的股数。除息日当天增持不参与本次分红。
+    const day=localDayKey();
+    const changes=old.changes ?? [];
+    value.holding.changes=old.shares!==data.shares && !changes.some(c=>c.day>=day)
+      ? [...changes,{day,before:old.shares}] : old.changes;
+  }
+  if (current) Object.assign(current,value,{name});
+  else store.assets.assetItems.push({...value,id:nid(),name,rate:0});
+  recomputeAssetTotals();
+  return touch();
+}
+
+export function applyQuotes(quotes:Quote[],rates:CnyRates|null) {
+  const before = store.assets.lockedAssets;
+  let changed = false;
+  for (const item of store.assets.assetItems) {
+    const h = item.holding;
+    if (!h) continue;
+    const next = quotes.find(q=>q.code === h.code);
+    if (!next || (next.kind && next.kind !== item.type) || next.asOf < h.asOf) continue;
+    if (next.price === h.price && next.asOf === h.asOf && next.previous === h.previous) continue;
+    const value = valuation({...h,price:next.price,previous:next.previous,asOf:next.asOf},rates);
+    if (!value) continue;
+    Object.assign(item,value);
+    changed = true;
+  }
+  if (!changed) return 0;
+  recomputeAssetTotals();
+  return touch() ? Math.round((store.assets.lockedAssets-before)*100)/100 : 0;
+}
+
 export function revalueForeignAssetItems(rates: CnyRates) {
+  const before = store.assets.lockedAssets;
   let changed = false;
   for (const item of store.assets.assetItems) {
     if (item.currency !== "HKD" && item.currency !== "USD") continue;
@@ -441,9 +552,9 @@ export function revalueForeignAssetItems(rates: CnyRates) {
       changed = true;
     }
   }
-  if (!changed) return;
+  if (!changed) return 0;
   recomputeAssetTotals();
-  touch();
+  return touch() ? Math.round((store.assets.lockedAssets - before) * 100) / 100 : 0;
 }
 export function removeAssetItem(id: string) {
   store.assets.assetItems = store.assets.assetItems.filter((x) => x.id !== id);
@@ -474,8 +585,10 @@ export function removeLiabilityItem(id: string) {
 }
 
 export function updateBucket(which: "cash", value: number) {
-  if (which === "cash") store.assets.cash = Math.max(0, value);
-  touch();
+  if (which !== "cash" || !Number.isFinite(value) || value < 0) return false;
+  store.assets.cash = value;
+  store.assets.balanceConfirmed = true;
+  return touch();
 }
 
 export function addPassiveSource(name: string, monthlyAmount: number) {
@@ -490,13 +603,13 @@ export function deletePassiveSource(id: string) {
 
 /** 导入:用 BackupJSON 整体替换(对齐 iOS replace 策略) */
 export function importBackup(json: BackupJSON) {
+  if (!canRestoreLedger(json)) return false;
   apply(fromBackup(json), false);
-  persist();
+  return persist();
 }
 
-/** 导入:合并进现有账本(追加 + 内容去重;被动源按名合并;资产/净值保持不变)。
- *  返回 { added, skipped }。 */
-export function mergeBackup(json: BackupJSON): { added: number; skipped: number; cashDelta: number } {
+/** 预览和提交共用去重规则，预览不改账本。 */
+function planMerge(json: BackupJSON) {
   const p = fromBackup(json);
   const fp = (kind: string, amount: number, date: Date, key: string, note: string) =>
     `${kind}|${toYMD(date)}|${amount}|${key}|${note}`;
@@ -507,38 +620,48 @@ export function mergeBackup(json: BackupJSON): { added: number; skipped: number;
   for (const i of store.incomes) existing.add(fp("i", i.amount, i.date, i.source, i.note));
 
   const newExp = p.expenses.filter((e) => !existing.has(fp("e", e.amount, e.date, e.category, e.note)));
-  const newInc = p.incomes.filter((i) => !existing.has(fp("i", i.amount, i.date, i.source, i.note)));
-  store.expenses = [...store.expenses, ...newExp];
-  store.incomes = [...store.incomes, ...newInc];
-
-  const pnames = new Set(store.passiveSources.map((s) => s.name));
-  for (const ps of p.passiveSources) {
-    if (!pnames.has(ps.name)) {
-      store.passiveSources = [...store.passiveSources, ps];
-      pnames.add(ps.name);
-    }
-  }
-  const times = [...store.expenses, ...store.incomes].map((x) => x.date.getTime());
-  if (times.length) store.assets.firstRecordDate = new Date(Math.min(...times));
-  store.seeded = false;
-  persist();
-
+  const dividendIds = new Set(store.incomes.map(i=>i.dividendId));
+  const newInc = p.incomes.filter(i=>{
+    if (existing.has(fp("i", i.amount, i.date, i.source, i.note))) return false;
+    if (!i.dividendId) return true;
+    if (dividendIds.has(i.dividendId)) return false;
+    dividendIds.add(i.dividendId);
+    return true;
+  });
   const total = p.expenses.length + p.incomes.length;
   const added = newExp.length + newInc.length;
-  // 新增流水的现金净额(收入 − 支出):供导入后可选「反映到现金」用
   const cashDelta = newInc.reduce((s, i) => s + i.amount, 0) - newExp.reduce((s, e) => s + e.amount, 0);
-  return { added, skipped: total - added, cashDelta };
+  return { newExp, newInc, added, skipped: total - added, cashDelta };
 }
 
-/** 按增量调整现金(导入后可选把账单净额反映到现金;允许透支为负,与记一笔一致)。 */
-export function adjustCash(delta: number) {
-  store.assets.cash += delta;
-  touch();
+export function previewMerge(json: BackupJSON) {
+  const { added, skipped, cashDelta } = planMerge(json);
+  return { added, skipped, cashDelta };
+}
+
+export function mergeBackup(json: BackupJSON, affectCash = false) {
+  const { newExp, newInc, added, skipped, cashDelta } = planMerge(json);
+  for (const row of [...newExp, ...newInc]) row.affectsCash = affectCash;
+  store.expenses = [...store.expenses, ...newExp];
+  store.incomes = [...store.incomes, ...newInc];
+  if (affectCash) store.assets.cash += cashDelta;
+  recomputeFirstRecordDate();
+  return { added, skipped, cashDelta, saved: touch() };
+}
+
+// 流水文件没有资产快照，替换后历史流水不反向调整当前余额。
+export function replaceTransactions(json: BackupJSON) {
+  const { expenses, incomes } = fromBackup(json);
+  for (const row of [...expenses, ...incomes]) row.affectsCash = false;
+  store.expenses = expenses;
+  store.incomes = incomes;
+  recomputeFirstRecordDate();
+  return touch();
 }
 
 export function clearAll() {
   applyEmpty();
-  persist();
+  return persist();
 }
 
 /** 导出为下载用的 JSON 字符串(pretty)。附带 app_meta(徽章/财商),供换机迁移;iOS/web 忽略。 */
@@ -554,7 +677,7 @@ export function exportJSONString(): string {
   } catch {
     /* 忽略 */
   }
-  return JSON.stringify(appMeta ? { ...base, app_meta: appMeta } : base, null, 2);
+  return JSON.stringify({ ...base, app_meta: { ...base.app_meta, ...appMeta } }, null, 2);
 }
 
 /** 指定自然年导出:仅含该年流水(不含资产 / 被动源)。回导建议用「合并」。 */
@@ -564,6 +687,7 @@ export function exportJSONStringForYear(year: number): string {
   const incs = store.incomes.filter((i) => inYear(i.date));
   const dates = [...exps.map((e) => e.date), ...incs.map((i) => i.date)].sort((a, b) => a.getTime() - b.getTime());
   const backup: BackupJSON = {
+    app_meta: { scope: 'year' },
     assets: { total: 0, updated_at: new Date().toISOString() },
     expenses: exps.map((e) => ({
       amount: e.amount,
@@ -578,6 +702,7 @@ export function exportJSONStringForYear(year: number): string {
       date: toYMD(i.date),
       note: i.note || undefined,
       is_passive: i.isPassive,
+      dividend_id: i.dividendId,
       created_at: i.createdAt.toISOString(),
     })),
     passive_sources: [],

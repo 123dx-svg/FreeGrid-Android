@@ -92,24 +92,23 @@
   const capUsedLabel = $derived(aiConfig.monthlyCap ? `本月已用 ${aiConfig.usage.calls} / ${aiConfig.monthlyCap} 次` : `本月已调用 ${aiConfig.usage.calls} 次`);
 </script>
 
-<Sheet {open} title="AI 助手 · 实验" wide {onClose}>
+<Sheet {open} title="AI 与隐私" wide {onClose}>
   <div class="ai">
     <!-- 总开关 -->
     <div class="ai-master">
       <div class="ai-master-txt">
-        <span class="ai-master-title">启用 AI 助手</span>
-        <span class="ai-master-sub">默认关闭 · 开启后部分功能可用 AI 增强</span>
+        <span class="ai-master-title">启用 AI 功能</span>
+        <span class="ai-master-sub">仅在你主动使用时连接服务商</span>
       </div>
-      <button class="tgl" class:on={aiConfig.enabled} role="switch" aria-checked={aiConfig.enabled} onclick={() => (aiConfig.enabled = !aiConfig.enabled)}>
+      <button class="tgl" class:on={aiConfig.enabled} role="switch" aria-label="启用 AI 功能" aria-checked={aiConfig.enabled} onclick={() => (aiConfig.enabled = !aiConfig.enabled)}>
         <span class="tgl-dot"></span>
       </button>
     </div>
 
     <!-- 隐私告知 -->
     <div class="ai-disclose">
-      <p>· 本应用仍无服务器、不收集你的数据。开启 AI 后,应用会用<strong>你自己的密钥直连服务商</strong>(BYOK)。</p>
-      <p>· 仅在你主动点击「用 AI 生成」时才联网;每次只发送该功能所需的最小信息(见下方各功能说明)。</p>
-      <p>· 密钥只存在你手机本地,不会随备份导出。费用由你的服务商账户按用量结算(通常极低)。</p>
+      <p>使用<strong>自己的密钥</strong>直连服务商，按用量付费。密钥仅保存在本机，不随备份导出。</p>
+      <p>主动使用时才会发送对应数据。各项功能可单独开启，发送范围见下方说明。</p>
     </div>
 
     {#if aiConfig.enabled}
@@ -202,23 +201,23 @@
         <div class="ai-feat">
           <div class="ai-featrow">
             <div class="ai-feattxt"><b>财商结果 · 个性化解读</b><span>发送:人格代号 + 四维倾向{aiConfig.sendRealMetrics ? " + 记账聚合" : ""}(无逐笔明细)</span></div>
-            <button class="tgl sm" class:on={aiConfig.features.fq} role="switch" aria-checked={aiConfig.features.fq} onclick={() => (aiConfig.features.fq = !aiConfig.features.fq)}><span class="tgl-dot"></span></button>
+            <button class="tgl sm" class:on={aiConfig.features.fq} role="switch" aria-label="财商解读" aria-checked={aiConfig.features.fq} onclick={() => (aiConfig.features.fq = !aiConfig.features.fq)}><span class="tgl-dot"></span></button>
           </div>
           <div class="ai-featrow sub">
             <div class="ai-feattxt"><span>解读时附带真实记账聚合(储蓄率/被动覆盖)</span></div>
-            <button class="tgl sm" class:on={aiConfig.sendRealMetrics} role="switch" aria-checked={aiConfig.sendRealMetrics} onclick={() => (aiConfig.sendRealMetrics = !aiConfig.sendRealMetrics)}><span class="tgl-dot"></span></button>
+            <button class="tgl sm" class:on={aiConfig.sendRealMetrics} role="switch" aria-label="结合实际财务数据" aria-checked={aiConfig.sendRealMetrics} onclick={() => (aiConfig.sendRealMetrics = !aiConfig.sendRealMetrics)}><span class="tgl-dot"></span></button>
           </div>
           <div class="ai-featrow">
-            <div class="ai-feattxt"><b>年报 · 致股东的一封信</b><span>发送:该年聚合数字(收支/储蓄率/健康分等,无逐笔){aiConfig.sendProfile ? " + 个人档案" : ""}</span></div>
-            <button class="tgl sm" class:on={aiConfig.features.annual} role="switch" aria-checked={aiConfig.features.annual} onclick={() => (aiConfig.features.annual = !aiConfig.features.annual)}><span class="tgl-dot"></span></button>
+            <div class="ai-feattxt"><b>财务报告解读</b><span>发送所选期间的汇总数字(收支/储蓄率/健康分等,无逐笔){aiConfig.sendProfile ? " + 个人档案" : ""}</span></div>
+            <button class="tgl sm" class:on={aiConfig.features.annual} role="switch" aria-label="财务报告解读" aria-checked={aiConfig.features.annual} onclick={() => (aiConfig.features.annual = !aiConfig.features.annual)}><span class="tgl-dot"></span></button>
           </div>
           <div class="ai-featrow sub">
             <div class="ai-feattxt"><span>结合个人档案个性化(城市/家庭/赡养抚养等,更贴国情)</span></div>
-            <button class="tgl sm" class:on={aiConfig.sendProfile} role="switch" aria-checked={aiConfig.sendProfile} onclick={() => (aiConfig.sendProfile = !aiConfig.sendProfile)}><span class="tgl-dot"></span></button>
+            <button class="tgl sm" class:on={aiConfig.sendProfile} role="switch" aria-label="结合个人档案" aria-checked={aiConfig.sendProfile} onclick={() => (aiConfig.sendProfile = !aiConfig.sendProfile)}><span class="tgl-dot"></span></button>
           </div>
           <div class="ai-featrow">
             <div class="ai-feattxt"><b>智能账单导入</b><span>发送:你粘贴的账单原文(较敏感,导入时会再次确认)</span></div>
-            <button class="tgl sm" class:on={aiConfig.features.import} role="switch" aria-checked={aiConfig.features.import} onclick={() => (aiConfig.features.import = !aiConfig.features.import)}><span class="tgl-dot"></span></button>
+            <button class="tgl sm" class:on={aiConfig.features.import} role="switch" aria-label="智能账单导入" aria-checked={aiConfig.features.import} onclick={() => (aiConfig.features.import = !aiConfig.features.import)}><span class="tgl-dot"></span></button>
           </div>
         </div>
       </div>

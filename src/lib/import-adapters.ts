@@ -4,6 +4,7 @@
 // app 本身零网络零 AI:外部 CSV/任意格式的转换由用户自己的 AI 完成(见「复制转换提示词」)。
 // ============================================================================
 
+import { validLedger } from "./ledger-validation";
 import type { BackupJSON, BackupExpenseJSON, BackupIncomeJSON } from "./models";
 
 export interface ParsedImport {
@@ -51,6 +52,7 @@ export function parseImport(text: string, currentAssetTotal: number): ParsedImpo
 
   // ① app 自备份
   if (Array.isArray(o.expenses) || Array.isArray(o.incomes)) {
+    if (!validLedger(obj as BackupJSON)) return { ok: false, error: "账单结构、日期或金额异常，未导入", expCount: 0, incCount: 0 };
     const expCount = Array.isArray(o.expenses) ? o.expenses.length : 0;
     const incCount = Array.isArray(o.incomes) ? o.incomes.length : 0;
     return { ok: true, backup: obj as BackupJSON, source: "app", expCount, incCount };
@@ -88,6 +90,7 @@ export function parseImport(text: string, currentAssetTotal: number): ParsedImpo
       passive_sources: [],
       first_record_date: null,
     };
+    if (!validLedger(backup)) return { ok: false, error: "账单日期或金额异常", expCount: 0, incCount: 0 };
     return { ok: true, backup, source: "ai", expCount: expenses.length, incCount: incomes.length };
   }
 

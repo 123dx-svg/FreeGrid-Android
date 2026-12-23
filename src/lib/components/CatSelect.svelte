@@ -22,7 +22,13 @@
     placeholder?: string;
   } = $props();
 
+  import { pushOverlay, popOverlay } from "../overlay";
   let open = $state(false);
+  $effect(() => {
+    if (!open) return;
+    const id = pushOverlay(() => { open = false; adding = false; });
+    return () => popOverlay(id);
+  });
   let adding = $state(false);
   let newName = $state("");
 

@@ -11,6 +11,7 @@
 import type { AssetCurrency } from "./currency";
 
 export interface Expense {
+  affectsCash?: boolean;
   id: string;
   amount: number; // 元,正数
   category: string; // canonical 9 类之一
@@ -20,10 +21,12 @@ export interface Expense {
 }
 
 export interface Income {
+  affectsCash?: boolean;
   id: string;
   amount: number;
   source: string;
   isPassive: boolean;
+  dividendId?: string;
   note: string;
   date: Date;
   createdAt: Date;
@@ -37,6 +40,7 @@ export interface PassiveSource {
 }
 
 export interface UserAssets {
+  balanceConfirmed?: boolean; // 旧存档保留原有估算，新账本显式确认
   lockedAssets: number; // 锁定资产总额(= assetItems 之和)— 金格。净值/自由天数用这个总额
   cash: number; // 可花现金 — 蓝格(不细分类型)
   liabilities: number; // 负债总额(= liabilityItems 之和)— 从净值扣减
@@ -48,6 +52,7 @@ export interface UserAssets {
 
 /** 资产明细项:一笔具体的资产(如「招行定期 ¥50000」)。amount 之和 = lockedAssets。 */
 export interface AssetItem {
+  holding?: import("./holdings").Holding;
   id: string;
   type: string; // ASSET_TYPES 之一(或自定义)
   name: string; // 备注名(可空,如「招行三年定期」)
@@ -66,7 +71,7 @@ export interface LiabilityItem {
 }
 
 /** 资产类型预设(手动增删改用)。 */
-export const ASSET_TYPES = ["定期", "基金", "股票", "债券", "房产", "黄金", "加密货币", "其他"] as const;
+export const ASSET_TYPES = ["定期", "基金", "股票", "ETF", "债券", "房产", "黄金", "加密货币", "其他"] as const;
 /** 负债类型预设。 */
 export const LIABILITY_TYPES = ["房贷", "车贷", "信用卡", "消费贷", "花呗白条", "网贷", "其他"] as const;
 
@@ -85,6 +90,7 @@ export interface BackupAssetsJSON {
   liability_items?: BackupLiabilityItemJSON[] | null;
 }
 export interface BackupAssetItemJSON {
+  holding?: import("./holdings").Holding;
   type: string;
   name?: string | null;
   amount: number;
@@ -110,6 +116,7 @@ export interface BackupIncomeJSON {
   date: string;
   note?: string | null;
   is_passive?: boolean | null;
+  dividend_id?: string;
   created_at?: string | null;
 }
 export interface BackupPassiveSourceJSON {
@@ -117,6 +124,9 @@ export interface BackupPassiveSourceJSON {
   monthly_amount: number;
 }
 export interface BackupAppMetaJSON {
+  scope?: "ledger" | "year";
+  balance_confirmed?: boolean;
+  history_only?: { expenses: number[]; incomes: number[] }; // 仅统计的流水下标，同文件内有效
   badges?: Record<string, string> | null; // 徽章 id → 解锁 ISO 时间
   fq?: unknown; // 财商测试存档(FqStored)
 }
@@ -155,7 +165,8 @@ export const EXPENSE_CATEGORIES = [
 
 // 收入来源权威预设(与「记一笔·记收入」一致,单一来源)。导入时约束 AI 归一到这些,
 // 避免同义来源被拆成多种(如「工作收入 / 工资」)。用户自定义来源另经 settings 追加。
-export const INCOME_SOURCES = ["工资", "奖金", "副业", "投资", "利息", "红包", "其他"] as const;
+export const DIVIDEND = "股息分红";
+export const INCOME_SOURCES = ["工资", "奖金", "副业", "投资", "利息", "红包", DIVIDEND, "其他"] as const;
 
 // 分类分组(用于录入弹窗的分区展示;顺序即展示顺序)
 export const CATEGORY_GROUPS: { label: string; items: string[] }[] = [

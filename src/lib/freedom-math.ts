@@ -173,9 +173,8 @@ export function gridState(
   }
 
   const gross = Math.max(0, lockedAssets) + Math.max(0, cash);
-  const netWorthVal = Math.max(0, gross - Math.max(0, liabilities)); // 扣负债
-  const netBurn = Math.max(0, dailyBurnVal - dailyPassiveVal);
-  const totalDays = netBurn > 0 ? netWorthVal / netBurn : Infinity;
+  // 负现金也要抵减净值。gross 只用于分配颜色。
+  const totalDays = freedomDays(lockedAssets + cash - liabilities, dailyBurnVal, dailyPassiveVal);
 
   let unit: GridUnit;
   let count: number;
@@ -196,7 +195,8 @@ export function gridState(
     isOverflow = false;
   } else {
     unit = "year";
-    const years = floor(totalDays / 365.25);
+    // 年档主数字显示到一位小数，只点亮显示值中的完整年。
+    const years = floor(Number(freedomDaysDisplay(totalDays)));
     count = Math.min(years, GRID_UNIT_META.year.maxCells);
     isOverflow = years > GRID_UNIT_META.year.maxCells;
   }
@@ -225,8 +225,8 @@ export interface HistoryPoint {
 }
 
 export function freedomDaysHistory(
-  expenses: Pick<Expense, "amount" | "date">[],
-  incomes: Pick<Income, "amount" | "date">[],
+  expenses: Pick<Expense, "amount" | "date" | "affectsCash">[],
+  incomes: Pick<Income, "amount" | "date" | "affectsCash">[],
   currentNetWorth: number,
   firstRecordDate: Date | null,
   dailyPassiveVal = 0,
@@ -255,8 +255,8 @@ export function freedomDaysHistory(
     const expUntil = expenses.filter((e) => dayMs(e.date) <= weekEndMs).reduce((s, e) => s + e.amount, 0);
     const dailyBurn_i = expUntil / trackDays_i;
 
-    const expAfter = expenses.filter((e) => dayMs(e.date) > weekEndMs).reduce((s, e) => s + e.amount, 0);
-    const incAfter = incomes.filter((e) => dayMs(e.date) > weekEndMs).reduce((s, e) => s + e.amount, 0);
+    const expAfter = expenses.filter((e) => e.affectsCash !== false && dayMs(e.date) > weekEndMs).reduce((s, e) => s + e.amount, 0);
+    const incAfter = incomes.filter((e) => e.affectsCash !== false && dayMs(e.date) > weekEndMs).reduce((s, e) => s + e.amount, 0);
     const netWorth_i = currentNetWorth + expAfter - incAfter;
 
     const netBurn_i = Math.max(0, dailyBurn_i - dailyPassiveVal);

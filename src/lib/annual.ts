@@ -53,7 +53,7 @@ export interface AnnualReport {
   isQuarter: boolean; // 季报 = true
   settled: boolean; // 过去自然年 = 已结算;当年/全部 = 未结算
   // 损益
-  revenue: number; // 总营收 = 记录收入 + 年化被动源(scope 内)
+  revenue: number; // 总营收仅统计已入账收入
   recordedIncome: number;
   passiveAnnualized: number;
   cost: number;
@@ -65,7 +65,7 @@ export interface AnnualReport {
   incomeSlices: Slice[];
   monthly: MonthlyOps[];
   // 资产造血
-  passiveIncomeTotal: number; // 年化被动源 + is_passive 记录收入
+  passiveIncomeTotal: number; // 实际入账的被动收入
   passiveShare: number; // passiveIncomeTotal / revenue
   fiProgress: number; // 日均被动/日均消费,封顶 1
   freedomDays: number;
@@ -178,21 +178,16 @@ export function buildAnnualReport(data: AnnualData, scope: Scope, now: Date = ne
   const monthlyPassive = sum(passiveSources.map((p) => p.monthlyAmount));
   const passiveAnnualized = monthlyPassive * monthsSpan;
 
-  const revenue = recordedIncome + passiveAnnualized;
+  const revenue = recordedIncome;
   const net = revenue - cost;
   const margin = revenue > 0 ? net / revenue : 0;
   const costIncomeRatio = revenue > 0 ? cost / revenue : 0;
 
   // 支出环形
   const expenseSlices = sliceList(expByCat, cost, (n) => categoryColor(n), true);
-  // 收入环形:记录来源 + 被动源(年化)各自成片
-  const incTotalsForPie = new Map(incBySource);
-  for (const p of passiveSources) {
-    if (p.monthlyAmount <= 0) continue;
-    incTotalsForPie.set(p.name, (incTotalsForPie.get(p.name) ?? 0) + p.monthlyAmount * monthsSpan);
-  }
-  const passiveNames = new Set(passiveSources.map((p) => p.name));
-  const incArr = [...incTotalsForPie.entries()].map(([name, value]) => ({ name, value }));
+  // 预计被动收入不计入历史营收、构成和同比。
+  const passiveNames = new Set(inc.filter((i) => i.isPassive).map((i) => i.source));
+  const incArr = [...incBySource.entries()].map(([name, value]) => ({ name, value }));
   incArr.sort((a, b) => b.value - a.value);
   const incomeSlices: Slice[] = incArr.map((x) => ({
     name: x.name,
@@ -209,7 +204,7 @@ export function buildAnnualReport(data: AnnualData, scope: Scope, now: Date = ne
   });
 
   // 资产造血
-  const passiveIncomeTotal = passiveAnnualized + passiveRecorded;
+  const passiveIncomeTotal = passiveRecorded;
   const passiveShare = revenue > 0 ? passiveIncomeTotal / revenue : 0;
 
   // 日均口径(scope 内)

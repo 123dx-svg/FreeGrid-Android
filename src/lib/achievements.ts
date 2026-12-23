@@ -39,7 +39,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "tx100", group: "记账习惯", name: "记账百笔", desc: "累计记满 100 笔", icon: "✍️", hue: 200, test: (a) => a.txCount >= 100 },
   { id: "tx1000", group: "记账习惯", name: "千笔达人", desc: "累计记满 1000 笔", icon: "📚", hue: 200, test: (a) => a.txCount >= 1000 },
   // 储蓄
-  { id: "save0", group: "储蓄", name: "略有结余", desc: "开始有正结余", icon: "🪙", hue: 45, test: (a) => a.margin > 0 },
+  { id: "save0", group: "储蓄", name: "略有结余", desc: "开始有正结余", icon: "💰", hue: 45, test: (a) => a.margin > 0 },
   { id: "save30", group: "储蓄", name: "储蓄能手", desc: "储蓄率 ≥ 30%", icon: "💪", hue: 45, test: (a) => a.margin >= 0.3 },
   { id: "save50", group: "储蓄", name: "存钱狂魔", desc: "储蓄率 ≥ 50%", icon: "🐷", hue: 45, test: (a) => a.margin >= 0.5 },
   // 资产

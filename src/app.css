@@ -1,9 +1,15 @@
 /* ============================================================================
  * FreeGrid Web · silverline 设计 token
  * 精确移植自 iOS DesignSystem.swift(sRGB 0-1 → CSS)。双主题镜像,暗色为主。
- * 字体全用系统字体(ui-rounded = Mac 上的 SF Pro Rounded,匹配 iOS)——
- * 零外链字体文件,天然满足"零网络"隐私承诺。
+ * 首页展示文字使用本地普惠体，正文和数字使用系统字体。无外链字体。
  * ============================================================================ */
+
+@font-face {
+  font-family: "Alibaba PuHuiTi 2";
+  src: url("./assets/fonts/AlibabaPuHuiTi-2-35-Thin.woff2") format("woff2");
+  font-weight: 200;
+  font-display: swap;
+}
 
 /* 省电:页面隐藏(息屏 / 切后台 / 离开仪表盘)时暂停一切 CSS 装饰动画,
  * 避免仪表盘星空 / 流星 / 辉光在没人看时持续占用 GPU。由 App.svelte 的
@@ -14,6 +20,24 @@
   animation-play-state: paused !important;
 }
 
+:root[data-readable] :is(.m-tab-label, .kicker, .row-note, .fg-label, .onboard-hint, .item-rate, .forecast, .sc-day, .sheet-hint, .set-note) {
+  font-size: 15px;
+  letter-spacing: normal;
+  line-height: 1.35;
+}
+:root[data-readable] :is(.vbtn, .fg-btn, .row-name, .row-amt, .dd-sums, .set-label, .srow-title, .fg-input, .cs-trigger, .item-name) {
+  font-size: 18px;
+}
+:root[data-readable] .sc-cell.has .sc-amt {
+  font-size: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--flame);
+}
+:root[data-readable] .sc-cell:not(.has) .sc-amt {font-size: 12px;}
+:root[data-readable] .sc-cell {min-height: 46px;}
+:root[data-readable] .sc-cell.empty {visibility: hidden;}
 :root {
   --font-rounded: ui-rounded, "SF Pro Rounded", -apple-system, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Menlo", monospace;
@@ -107,117 +131,6 @@
   --sky-deep: rgb(190, 112, 36);
   --sky-soft: rgb(245, 224, 199);
   --sky-faint: rgb(252, 245, 237);
-}
-
-/* ── 财务状态模式(求生 / 临界)：整体转警戒色调，覆写强调色 + 背景晕。放皮肤之后以压过皮肤色 ── */
-/* 求生（ember 暗红） */
-:root[data-mode="survival"] {
-  --sky: rgb(232, 120, 100);
-  --sky-deep: rgb(240, 110, 90);
-  --sky-soft: rgb(150, 70, 58);
-  --sky-faint: rgb(60, 28, 26);
-  --mode-accent: rgb(240, 110, 90);
-  --mode-glow: rgba(220, 70, 55, 0.14);
-}
-:root[data-theme="light"][data-mode="survival"] {
-  --sky: rgb(216, 96, 74);
-  --sky-deep: rgb(200, 74, 54);
-  --sky-soft: rgb(245, 214, 206);
-  --sky-faint: rgb(250, 235, 231);
-  --mode-accent: rgb(200, 74, 54);
-  --mode-glow: rgba(210, 90, 70, 0.10);
-}
-/* 临界（amber 琥珀） */
-:root[data-mode="warning"] {
-  --sky: rgb(232, 178, 96);
-  --sky-deep: rgb(240, 185, 95);
-  --sky-soft: rgb(140, 110, 50);
-  --sky-faint: rgb(58, 48, 26);
-  --mode-accent: rgb(240, 185, 95);
-  --mode-glow: rgba(230, 170, 70, 0.08);
-}
-:root[data-theme="light"][data-mode="warning"] {
-  --sky: rgb(216, 164, 70);
-  --sky-deep: rgb(196, 140, 40);
-  --sky-soft: rgb(245, 232, 206);
-  --sky-faint: rgb(250, 244, 231);
-  --mode-accent: rgb(196, 140, 40);
-  --mode-glow: rgba(220, 160, 60, 0.07);
-}
-
-/* 背景晕：整屏极淡警戒色辉光（固定层，不拦交互，随主题红/琥珀） */
-:root[data-mode="survival"] body::before,
-:root[data-mode="warning"] body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(120% 80% at 50% 108%, var(--mode-glow), transparent 60%),
-    radial-gradient(120% 60% at 50% -8%, var(--mode-glow), transparent 55%);
-}
-
-/* 全局警戒条（状态栏下，跨所有 tab，固定层） */
-.mode-bar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 90;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: calc(env(safe-area-inset-top, 0px) + 6px) 12px 6px;
-  font-family: var(--font-rounded);
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: #fff;
-  animation: modeBarIn 0.25s ease;
-}
-/* 有警戒条时，给主内容顶部让位（不被固定条盖住） */
-:root[data-mode="survival"] main,
-:root[data-mode="warning"] main {
-  padding-top: calc(env(safe-area-inset-top, 0px) + var(--sp-lg) + 30px);
-}
-.mode-bar.survival {
-  background: linear-gradient(180deg, rgb(150, 44, 34), rgb(120, 36, 30));
-}
-.mode-bar.warning {
-  background: linear-gradient(180deg, rgb(150, 110, 34), rgb(120, 90, 28));
-}
-.mode-bar-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: currentColor;
-  opacity: 0.9;
-  animation: modeBarPulse 1.8s ease-in-out infinite;
-}
-@keyframes modeBarIn {
-  from {
-    opacity: 0;
-    transform: translateY(-100%);
-  }
-}
-@keyframes modeBarPulse {
-  0%, 100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .mode-bar {
-    animation: none;
-  }
-  .mode-bar-dot {
-    animation: none;
-    opacity: 0.9;
-  }
 }
 
 * {

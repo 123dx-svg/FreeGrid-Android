@@ -14,6 +14,15 @@ import {
   type GridUnit,
 } from "./freedom-math";
 
+// 先取两端可用的整天数，再算变化，确保摘要与前后对照、日网格一致。
+export function wholeDayDelta(before: number, after: number): number | null {
+  return Number.isFinite(before) && Number.isFinite(after) ? Math.floor(after) - Math.floor(before) : null;
+}
+
+export function formatSimDays(value: number): string {
+  return Number.isFinite(value) ? Math.floor(value).toLocaleString("zh-CN") + " 天" : "∞";
+}
+
 // ===== 计时:级联窗口 span + 单格 envelope 时长 cellDur =====
 // span 随 delta 增大而拉长并 cap,避免大 delta 拖沓。
 // 方向区分:点亮(收入)刻意放慢——增格是"赚回自由"的奖励时刻,逐格慢点更有满足感;
@@ -70,7 +79,7 @@ export function cellCountFor(freedomDaysVal: number, unit: GridUnit): number {
       raw = freedomDaysVal / 30.44;
       break;
     case "year":
-      raw = freedomDaysVal / 365.25;
+      raw = Number((freedomDaysVal / 365.25).toFixed(1));
       break;
   }
   return Math.min(Math.max(0, Math.trunc(raw)), maxCells);
@@ -99,6 +108,7 @@ export interface SimOutcome {
 export function simOutcome(params: {
   lockedAssets: number;
   cash: number;
+  liabilities?: number;
   totalExpenses: number;
   trackDays: number;
   dailyPassive: number;
@@ -106,7 +116,7 @@ export function simOutcome(params: {
   mode: SimMode;
 }): SimOutcome {
   const { lockedAssets, cash, totalExpenses, trackDays, dailyPassive, amount, mode } = params;
-  const currentNW = lockedAssets + cash;
+  const currentNW = lockedAssets + cash - (params.liabilities ?? 0);
   const currentAvg = dailyBurn(totalExpenses, trackDays);
   const currentFreedom = freedomDays(currentNW, currentAvg, dailyPassive);
 

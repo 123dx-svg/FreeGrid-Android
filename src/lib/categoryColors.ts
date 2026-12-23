@@ -78,6 +78,7 @@ export const PASSIVE_COLOR = "#EBCC73";
 const ASSET_TYPE_COLORS: Record<string, string> = {
   定期: "#E9C46A", // 暖琥珀
   基金: "#6FB1E0", // 天蓝
+  ETF: "#74CCB5",
   股票: "#E0727A", // 玫红
   债券: "#8CD19E", // 苔绿
   房产: "#D89A5C", // 暖橙
