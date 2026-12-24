@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { privacy, togglePrivacy } from "../privacy.svelte";
   import Sheet from "./Sheet.svelte";
   import DataTools from "./DataTools.svelte";
   import LevelCard from "./LevelCard.svelte";
@@ -28,7 +29,7 @@
   let { open = false, onClose }: { open?: boolean; onClose?: () => void } = $props();
 
   // 子页开合(抽屉式:点顶层行滑入)
-  let view = $state({ profile: false, personal: false, cats: false, data: false, ai: false, appearance: false });
+  let view = $state({ lock: false, profile: false, personal: false, cats: false, data: false, ai: false, appearance: false });
   const skinName = $derived(skinById(settings.skin).name);
 
   const appVersion = updatePreview ? __ANDROID_VERSION__ : __APP_VERSION__;
@@ -148,6 +149,15 @@
       <span class="srow-chev">›</span>
     </button>
 
+    {#if isAndroid || updatePreview}
+      <button class="srow" onclick={() => { privacy.error=""; view.lock=true }}>
+        <svg class="srow-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></svg>
+        <span class="srow-title">应用锁</span>
+        <span class="srow-val">{isAndroid ? privacy.enabled ? "已开启" : "关闭" : "安卓可用"}</span>
+        <span class="srow-chev">›</span>
+      </button>
+    {/if}
+
     <button class="srow" onclick={() => (view.ai = true)}>
       <svg class="srow-ic" viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z" /><path d="M9 9h6M9 12h4" /></svg>
       <span class="srow-title">AI 与隐私</span>
@@ -183,6 +193,22 @@
     {/if}
 
     <p class="setlist-foot">账目只存本机 · 行情、分红、汇率和 AI 按需联网<br />首页字体 · 阿里巴巴普惠体 2.0 © 阿里巴巴（中国）有限公司</p>
+  </div>
+</Sheet>
+
+<Sheet open={view.lock} title="应用锁" onClose={() => view.lock=false}>
+  <div class="lock-info">
+    <strong>{privacy.enabled ? "账本已上锁" : "打开账本前，先确认是你"}</strong>
+    <p>每次打开或从后台返回，都需要验证手机锁屏密码，支持的设备也可用指纹或人脸。知道锁屏密码或已在手机录入指纹的人也能解锁。</p>
+    <p>开启后会隐藏桌面小部件的数字，并限制截屏和最近任务预览。导出的备份文件请单独保管。</p>
+    {#if privacy.error}<p role="alert">{privacy.error}</p>{/if}
+    {#if isAndroid}
+      <button class="fg-btn" disabled={privacy.pending} onclick={async () => {if (await togglePrivacy()) view.lock=false}}>
+        {privacy.pending ? "等待验证…" : privacy.enabled ? "验证并关闭应用锁" : "验证并开启应用锁"}
+      </button>
+    {:else}
+      <p>请在安卓手机上开启，Windows 预览不会锁定账本。</p>
+    {/if}
   </div>
 </Sheet>
 
@@ -405,6 +431,8 @@
 <AiSettings open={view.ai} onClose={() => (view.ai = false)} />
 
 <style>
+  .lock-info {display:grid;gap:16px}
+  .lock-info p {margin:0;line-height:1.7;font-size:14px;color:var(--ink-muted)}
   .titles {border-bottom:1px solid var(--hairline-soft);padding:0 3px}
   .titles summary {font-size:15px;padding:15px 0;cursor:pointer}
   .titles .set-chips {padding-bottom:16px}

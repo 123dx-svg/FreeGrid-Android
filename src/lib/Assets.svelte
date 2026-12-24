@@ -11,6 +11,8 @@
   import type { AssetItem } from "./models";
   import DividendNotice from "./components/DividendNotice.svelte";
   import HoldingEditor from "./components/HoldingEditor.svelte";
+  import CashEditor from "./components/CashEditor.svelte";
+  import { foreignTotal } from "./cash";
   import Sheet from "./components/Sheet.svelte";
 
   import CatSelect from "./components/CatSelect.svelte";
@@ -23,7 +25,6 @@
   import {
     store,
     saveStatus,
-    updateBucket,
     addPassiveSource,
     deletePassiveSource,
     addAssetItem,
@@ -216,21 +217,7 @@
   }
 
   let showEditCash = $state(false);
-  let editCashAmount = $state("");
-  const editCashValid = $derived.by(() => {
-    if (editCashAmount.trim() === "") return false;
-    const v = Number(editCashAmount);
-    return Number.isFinite(v) && v >= 0;
-  });
-  function openEditCash() {
-    editCashAmount = String(Number(store.assets.cash.toFixed(2)));
-    showEditCash = true;
-  }
-  function saveEditCash() {
-    if (!editCashValid) return;
-    if (!updateBucket("cash", Number(editCashAmount))) return;
-    showEditCash = false;
-  }
+  function openEditCash() { showEditCash = true; }
 
   // ── 添加被动收入源 ──
   let showAddPassive = $state(false);
@@ -308,7 +295,7 @@
       <i class="red"></i>负债<span class="num">{yuan(vm.liabilities)}</span><b>›</b>
     </button>
     </div>
-    {#if fxState.status==="error" && store.assets.assetItems.some(a=>a.currency==="USD" || a.currency==="HKD")}
+    {#if fxState.status==="error" && (store.assets.foreignCash?.length || store.assets.assetItems.some(a=>a.currency==="USD" || a.currency==="HKD"))}
       <p class="sheet-hint">暂时无法更新汇率，沿用上次估值</p>
     {/if}
   </section>
@@ -439,6 +426,10 @@
         <span><i class="item-dot" style:background={group.color}></i>占总资产 {group.pct}</span>
       </div>
       {#if group.key==="cash"}
+        {#if store.assets.foreignCash?.length}
+          <p class="sheet-hint">人民币 {yuan(vm.cash - foreignTotal(store.assets.foreignCash))}</p>
+          {#each store.assets.foreignCash as row}<p class="sheet-hint">{foreignAmount(row.balance,row.currency)} ≈ {yuan(row.cny)}</p>{/each}
+        {/if}
         <button class="fg-btn" onclick={()=>{selectedGroup="";openEditCash()}}>编辑现金</button>
       {:else}
         <div class="item-list">
@@ -454,7 +445,7 @@
     <p class="sheet-hint">净值 = 资产 + 现金 − 负债</p>
     <p class="sheet-hint">两条色带按同一比例显示。上方是资产和可用现金，下方是负债和现金透支。</p>
     <p class="sheet-hint">资产配置按资产和可用现金合计计算占比，不含负债与现金透支。</p>
-    <p class="sheet-hint">收入增加现金，支出扣减现金。外币资产按参考汇率折算为人民币，原币余额不变。</p>
+    <p class="sheet-hint">日常收支只调整人民币现金。外币资产按参考汇率折算为人民币，原币余额不变。</p>
     <p class="sheet-hint">自动查询行情和分红时只发送证券代码与类型。分红确认后增加现金，单次到账不计入固定月收入。</p>
     {#if fxState.date}<p class="sheet-hint">参考汇率更新于 {fxState.date}</p>{/if}
   </Sheet>
@@ -538,21 +529,7 @@
   </Sheet>
 
   <!-- ───── 编辑现金 ───── -->
-  <Sheet open={showEditCash} title="编辑现金" onClose={() => (showEditCash = false)}>
-    <div class="fg-field">
-      <label class="fg-label" for="edit-cash-input">新金额(元)</label>
-      <input
-        id="edit-cash-input"
-        class="fg-input fg-amount num"
-        type="text"
-        inputmode="decimal"
-        placeholder="0"
-        bind:value={editCashAmount}
-      />
-      <p class="sheet-hint">可花的钱 — 活期 / 钱包余额 / 微信支付宝</p>
-    </div>
-    <button class="fg-btn" disabled={!editCashValid} onclick={saveEditCash}>确认</button>
-  </Sheet>
+  {#if showEditCash}<CashEditor onClose={()=>showEditCash=false} />{/if}
 
   <!-- ───── 添加被动收入 ───── -->
   <Sheet open={showAddPassive} title="添加被动收入" onClose={() => (showAddPassive = false)}>

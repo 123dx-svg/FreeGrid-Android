@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512">
+  <defs>
+    <radialGradient id="sky" cx=".28" cy=".18" r=".87">
+      <stop stop-color="#f7ffff"/><stop offset=".14" stop-color="#b6f4ff"/>
+      <stop offset=".37" stop-color="#59caff"/><stop offset=".66" stop-color="#2866da"/>
+      <stop offset=".9" stop-color="#172662"/><stop offset="1" stop-color="#0a1642"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".63" y2="1">
+      <stop stop-color="white"/><stop offset=".42" stop-color="#54caff" stop-opacity=".1"/>
+      <stop offset=".85" stop-color="#426cff"/><stop offset="1" stop-color="#a3dfff"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" x2="1" y1=".5" y2=".5">
+      <stop stop-color="#ed8432"/><stop offset=".42" stop-color="#ffbc54"/>
+      <stop offset=".75" stop-color="#ffdd8c"/><stop offset="1" stop-color="#fff9df"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" x2="1" y1=".5" y2=".5">
+      <stop stop-color="#e7ffff"/><stop offset=".5" stop-color="#54d6ff"/><stop offset="1" stop-color="#2675ee"/>
+    </linearGradient>
+    <radialGradient id="halo"><stop stop-color="#438aff" stop-opacity=".68"/><stop offset="1" stop-color="#186fff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <circle cx="128" cy="128" r="126" fill="url(#halo)"/>
+  <g fill="none">
+    <ellipse cx="128" cy="128" rx="107" ry="33" transform="rotate(24 128 128)" stroke="#4bc2ff" stroke-width="5"/>
+    <ellipse cx="128" cy="128" rx="117" ry="37" transform="rotate(-28 128 128)" stroke="#fbb64a" stroke-width="6"/>
+  </g>
+  <circle cx="128" cy="128" r="76" fill="url(#sky)" stroke="url(#rim)" stroke-width="3"/>
+  <path d="M56 143 Q136 150 192 90 Q175 148 70 172Z" fill="#a3ebff" opacity=".13"/>
+  <path d="M87 190 Q160 181 201 117 Q200 174 148 199Z" fill="#4295fc" opacity=".19"/>
+  <g transform="rotate(24 128 128)">
+    <path fill="url(#ice)" d="M235 128 C235 175 21 181 16 128 L26 128 C28 165 230 166 235 128Z"/>
+    <circle cx="21" cy="128" r="9.5" fill="#d3ffff"/>
+  </g>
+  <g transform="rotate(-28 128 128)">
+    <path d="M11 128 C12 183 245 195 251 128 L239 128 C232 172 22 177 11 128Z" fill="#0b1946" opacity=".45" transform="translate(0 4)"/>
+    <path fill="url(#gold)" d="M11 128 C12 182 245 189 251 128 L239 128 C232 167 22 177 11 128Z"/>
+    <circle cx="245" cy="128" r="11" fill="#fff4c5"/>
+  </g>
+  <path d="M180 16 Q182 33 198 35 Q182 37 180 54 Q177 37 161 35 Q177 33 180 16Z" fill="#ffe8ac"/>
+</svg>

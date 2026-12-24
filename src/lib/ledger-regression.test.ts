@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  saveHolding, setDividendReminders, applyQuotes, updateAssetItem, revalueForeignAssetItems,
+  setCashBalances, saveHolding, setDividendReminders, applyQuotes, updateAssetItem, revalueForeignAssetItems,
   store, initStore, clearAll, updateBucket, addExpense, addIncome, updateTransaction,
   deleteTransaction, addAssetItem, addLiabilityItem, addPassiveSource, exportJSONStringForYear,
   exportJSONString, importBackup, mergeBackup, previewMerge, replaceTransactions, saveStatus,
@@ -548,5 +548,53 @@ describe("导入范围与保存失败", () => {
     expect(localStorage.getItem("freegrid-ai-v1")).toBe("private");
     initStore();
     expect(dash().cash).toBe(999);
+  });
+});
+
+describe("多币种现金", () => {
+  const rates = { USD: 7, HKD: 0.9 };
+  it("外币计入现金一次，人民币记账、汇率重估与备份往返互不干扰", () => {
+    expect(setCashBalances(500, { USD: 10.5, HKD: 100 }, rates)).toBe(true);
+    expect(store.assets.cash).toBe(663.5);
+    pay(40);
+    expect(store.assets.cash).toBe(623.5);
+    expect(revalueForeignAssetItems({USD:8,HKD:0.95})).toBe(15.5);
+    expect(revalueForeignAssetItems({USD:8,HKD:0.95})).toBe(0);
+    expect(store.assets.cash).toBe(639);
+    expect(store.assets.lockedAssets).toBe(0);
+    expect(store.incomes).toHaveLength(0);
+    addAssetItem("基金", 200);
+    const backup = JSON.parse(exportJSONString());
+    expect(backup.assets.total).toBe(839);
+    clearAll();
+    expect(importBackup(backup)).toBe(true);
+    initStore();
+    expect(store.assets.cash).toBe(639);
+    expect(store.assets.foreignCash).toEqual([{currency:"USD",balance:10.5,cny:84},{currency:"HKD",balance:100,cny:95}]);
+    expect(dash().netWorth).toBe(839);
+  });
+  it("离线仍可改人民币或移除外币，新外币金额需有汇率", () => {
+    expect(setCashBalances(10, {USD:50}, null)).toBe(false);
+    expect(setCashBalances(10, {USD:50}, rates)).toBe(true);
+    expect(setCashBalances(-20, {USD:50}, null)).toBe(true);
+    expect(setCashBalances(50, {USD:51}, null)).toBe(false);
+    expect(store.assets.cash).toBe(330);
+    expect(setCashBalances(100, {}, null)).toBe(true);
+    expect(store.assets.cash).toBe(100);
+    expect(JSON.parse(exportJSONString()).assets.foreign_cash).toBeUndefined();
+  });
+  it("拒绝异常或重复币种，保存失败时回滚估值", () => {
+    setCashBalances(0, {USD:10}, rates);
+    const file = JSON.parse(exportJSONString());
+    const rows = file.assets.foreign_cash;
+    rows.push(rows[0]);
+    expect(validLedger(file)).toBe(false);
+    rows.pop();
+    rows[0].currency="CNY";
+    expect(importBackup(file)).toBe(false);
+    vi.spyOn(localStorage,"setItem").mockImplementationOnce(()=>{ throw Error("full") });
+    revalueForeignAssetItems({USD:8,HKD:1});
+    expect(store.assets.cash).toBe(70);
+    expect(store.assets.foreignCash?.[0].cny).toBe(70);
   });
 });

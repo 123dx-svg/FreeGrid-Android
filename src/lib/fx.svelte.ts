@@ -67,6 +67,11 @@ export function refreshDailyFxRates(retryFailed = false): Promise<void> {
   const today = localDayKey();
   if (!shouldFetchDailyRates(checkedOn, today) && !(retryFailed && succeededOn !== today)) {
     if (succeededOn !== today) fxState.status = "error";
+    else if (fxState.rates) {
+      // A ledger may have been restored after today’s rate request.
+      const delta = revalueForeignAssetItems(fxState.rates);
+      if (delta) fxState.revaluation = delta;
+    }
     return Promise.resolve();
   }
 

@@ -1,6 +1,8 @@
 package com.freegrid.app;
 
 import android.content.Context;
+import android.content.Intent;
+import androidx.core.splashscreen.SplashScreen;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.util.DisplayMetrics;
@@ -26,11 +28,14 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        SplashScreen.installSplashScreen(this);
+        registerPlugin(PrivacyLockPlugin.class);
         registerPlugin(FreedomWidgetPlugin.class);
         registerPlugin(ApkInstallerPlugin.class);
         super.onCreate(savedInstanceState);
         WebView wv = this.bridge != null ? this.bridge.getWebView() : null;
         if (wv != null) {
+            gate = new PrivacyGate(this, wv);
             WebSettings ws = wv.getSettings();
             // Lock text zoom to 100% (ignore system font size)
             ws.setTextZoom(100);
@@ -41,5 +46,27 @@ public class MainActivity extends BridgeActivity {
             ws.setUseWideViewPort(true);
             ws.setLoadWithOverviewMode(true);
         }
+    }
+
+    PrivacyGate gate;
+
+    @Override public void onPause() {
+        if (gate != null) gate.pause();
+        super.onPause();
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        if (gate != null) gate.resume();
+    }
+
+    @Override public void onDestroy() {
+        if (gate != null) gate.destroy();
+        super.onDestroy();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (gate != null && gate.handleResult(request, result)) return;
+        super.onActivityResult(request, result, data);
     }
 }

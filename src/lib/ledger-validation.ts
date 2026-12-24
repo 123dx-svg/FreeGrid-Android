@@ -1,5 +1,6 @@
 import { validHolding, instrument } from "./holdings";
 import type { BackupJSON } from "./models";
+import { validForeignCash } from "./cash";
 
 const amount = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0;
 const optional = (value: unknown) => value == null || typeof value === "string";
@@ -13,6 +14,7 @@ const date = (s: unknown) => {
 export function validLedger(data: BackupJSON | null | undefined): data is BackupJSON {
   if (!data || !(Array.isArray(data.expenses) || Array.isArray(data.incomes))) return false;
   const a = data.assets;
+  if (a?.foreign_cash !== undefined && !validForeignCash(a.foreign_cash)) return false;
   if (a != null && (!Number.isFinite(a.total) || (a.liabilities != null && !amount(a.liabilities)))) return false;
   for (const rows of [a?.asset_items, a?.liability_items, data.expenses, data.incomes, data.passive_sources]) {
     if (rows != null && (!Array.isArray(rows) || rows.some(r => !r || typeof r !== "object"))) return false;

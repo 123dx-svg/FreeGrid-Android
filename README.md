@@ -2,12 +2,18 @@
 
 把现金、资产、负债和日常收支放在一起，估算按现在的生活开销，还能自由生活多少天。
 
-**Android v2.80 · 版本号 103**　[下载 Android 版](https://github.com/123dx-svg/FreeGrid-Android/releases/tag/android-2026-v2.80) · [版本记录](CHANGELOG.md) · [完整迁移指南](docs/android-updates.md)
+**Android v2.81 · 版本号 104**　[下载 Android 版](https://github.com/123dx-svg/FreeGrid-Android/releases/tag/android-2026-v2.81) · [版本记录](CHANGELOG.md) · [完整迁移指南](docs/android-updates.md)
 
 > [!WARNING]
 > **v2.77 及更早用户请先备份，暂时不要卸载。** 新版保留包名，但更换了签名，旧版无法直接覆盖安装。请先在旧版「自检 → 设置 → 数据 · 备份与导入 → 完整备份 · 换机迁移」导出全部数据，把 `freegrid-full-*.json` 保存在应用外并核实可用，再按[迁移步骤](docs/android-updates.md)操作。AI 密钥需单独保管。
 
-**v2.78 和 v2.79 用户可直接覆盖升级**，打开「自检 → 软件更新」，无需卸载或重新导入。首次安装可从[发布页](https://github.com/123dx-svg/FreeGrid-Android/releases/tag/android-2026-v2.80)下载 `FreeGrid-Android-v2.80.apk`。GitHub 的 **Pre-release** 标志用于隔离新旧签名通道。**Latest** 保留给旧版。
+**v2.78 至 v2.80 用户可直接覆盖升级**，打开「自检 → 软件更新」，无需卸载或重新导入。首次安装可从[发布页](https://github.com/123dx-svg/FreeGrid-Android/releases/tag/android-2026-v2.81)下载 `FreeGrid-Android-v2.81.apk`。GitHub 的 **Pre-release** 标志用于隔离新旧签名通道。**Latest** 保留给旧版。
+
+## v2.81 更新
+
+- **多币种现金**　在「资产 → 现金」添加美元、港币，按参考汇率折算成人民币并计入自由天数。日常收支只调整人民币余额，离线时保留上次估值。
+- **应用锁**　在「自检 → 个人中心 → 应用锁」开启。打开应用、从后台返回或使用快捷记账时需要验证手机锁屏凭据。Android 11 及以上设备可使用系统认可的强生物识别。
+- **启动画面**　新图标和启动动画沿用财富星球与金蓝双轨彗星，支持减少动态效果。
 
 ## v2.80 更新
 
@@ -42,6 +48,7 @@
 
 ## 数据与隐私
 
+- 应用锁默认关闭。开启后限制截屏、隐藏最近任务预览与桌面小部件的财务数据。应用锁使用本机系统凭据，知道锁屏密码的人也能解锁。应用锁不会加密账本或导出的备份。
 - 核心记账在本机完成，无需注册。卸载应用会清除本机数据，请定期导出完整备份并保存在设备之外。
 - 外币估值、证券行情、分红与 GitHub 版本检查需要联网。证券查询使用代码和类型，股数、成本和资产金额在本机计算。
 - AI 功能可选。启用后，相关请求会发送给所配置的服务商。完整备份不含 AI 密钥。

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { store, addExpense, addIncome, deleteTransaction, updateBucket } from "./store.svelte";
+  import CashEditor from "./components/CashEditor.svelte";
+  import { store, addExpense, addIncome, deleteTransaction } from "./store.svelte";
   import { deriveDashboard } from "./derive";
   import { freedomUnitLabel, GRID_UNIT_META } from "./freedom-math";
   import { wholeDayDelta, formatSimDays, simOutcome, gridUnitFor, cellCountFor, blueCellsFor, simDemoTiming } from "./sim-demo";
@@ -46,7 +47,6 @@
   let showPortfolio = $state(false);
   let editPosition = $state<{id:string|null}|null>(null);
   let showData = $state(false);
-  let cashInput = $state<number | undefined>();
   let showBalance = $state(false);
   const isEmpty = $derived(!store.expenses.length && !store.incomes.length &&
     !store.assets.assetItems.length && !store.assets.liabilityItems.length && !store.passiveSources.length &&
@@ -582,13 +582,7 @@
   <Settings open onClose={() => (showSettings = false)} />
 {/if}
 
-<Sheet open={showBalance} title="设置当前余额" onClose={() => (showBalance = false)}>
-  <label class="fg-label" for="remaining">当前现金余额（元）</label>
-  <input class="fg-input num" id="remaining" type="number" min="0" step="0.01" inputmode="decimal" placeholder="填收支后的余额，可填 0" bind:value={cashInput} />
-  <p class="onboard-hint">按当前余额校准，刚记的收支不会重复计算。以后记账会自动更新余额。</p>
-  <button class="fg-btn" disabled={cashInput == null || !Number.isFinite(cashInput) || cashInput < 0}
-    onclick={() => { if (cashInput != null && updateBucket("cash", cashInput)) { cashInput = undefined; toast = null; showBalance = false; } }}>确认余额</button>
-</Sheet>
+{#if showBalance}<CashEditor onClose={()=>{toast=null;showBalance=false}} />{/if}
 
 <Sheet open={showData} title="数据 · 备份与导入" wide onClose={() => (showData = false)}>
   <DataTools />

@@ -27,13 +27,14 @@
   initStore(); // 水合本机存档;无数据则空白起点(不自动种演示数据,仅 ?demo=1 例外)
   checkForUpdate(); // 桌面端静默检查更新;网页端 no-op(__TAURI_INTERNALS__ 守卫)
   if (Capacitor.getPlatform() === "android") void checkForAndroidUpdate();
-  if (store.assets.assetItems.some((item) => item.currency === "HKD" || item.currency === "USD")) {
-    void refreshDailyFxRates();
-  }
 
   onMount(() => {
     const update = () => {
-      if (document.documentElement.dataset.idle !== "1") void refreshMarket();
+      if (document.documentElement.dataset.idle === "1") return;
+      if (store.assets.foreignCash?.length || store.assets.assetItems.some(item => item.currency && item.currency !== "CNY")) {
+        void refreshDailyFxRates();
+      }
+      void refreshMarket();
     };
     update();
     const timer = setInterval(update, 60_000);

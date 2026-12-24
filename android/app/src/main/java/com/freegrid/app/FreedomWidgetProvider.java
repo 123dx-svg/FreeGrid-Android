@@ -38,13 +38,14 @@ public class FreedomWidgetProvider extends AppWidgetProvider {
         SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.freedom_widget);
 
-        v.setTextViewText(R.id.widget_kicker, p.getString("kicker", "FREEDOM"));
-        v.setTextViewText(R.id.widget_number, p.getString("number", "—"));
-        v.setTextViewText(R.id.widget_unit, p.getString("unit", ""));
-        v.setTextViewText(R.id.widget_sub, p.getString("sub", "打开 App 记一笔"));
+        boolean hidden = PrivacyGate.enabled(ctx);
+        v.setTextViewText(R.id.widget_kicker, hidden ? "自由日记" : p.getString("kicker", "FREEDOM"));
+        v.setTextViewText(R.id.widget_number, hidden ? "•••" : p.getString("number", "—"));
+        v.setTextViewText(R.id.widget_unit, hidden ? "" : p.getString("unit", ""));
+        v.setTextViewText(R.id.widget_sub, hidden ? "解锁后查看" : p.getString("sub", "打开 App 记一笔"));
 
         // 按财务状态给主数字上色:求生=ember 红 / 临界=amber 琥珀 / 财富自由=moss 绿 / 其余=默认白
-        String state = p.getString("state", "normal");
+        String state = hidden ? "normal" : p.getString("state", "normal");
         int accent;
         switch (state) {
             case "survival": accent = 0xFFF06E5A; break;

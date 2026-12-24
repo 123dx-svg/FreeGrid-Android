@@ -2,6 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/launch.css" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <!-- 锁定参考宽度=小米 14 Pro 基准(≈411),各机型等比缩放填满屏宽 → 模块比例/位置全机型一致,不随设备视口变化。不加 initial-scale(否则视口更宽的机型会被 max() 解锁) -->
@@ -17,6 +18,11 @@
     <title>自由日记 · 经营人生,把花销换算成自由</title>
   </head>
   <body>
+    <div id="launch" aria-hidden="true">
+      <img src="/wealth-planet.svg" alt="" />
+      <b><i></i></b><b><i></i></b>
+      <span>自由日记</span>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

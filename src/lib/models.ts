@@ -42,7 +42,8 @@ export interface PassiveSource {
 export interface UserAssets {
   balanceConfirmed?: boolean; // 旧存档保留原有估算，新账本显式确认
   lockedAssets: number; // 锁定资产总额(= assetItems 之和)— 金格。净值/自由天数用这个总额
-  cash: number; // 可花现金 — 蓝格(不细分类型)
+  cash: number; // 全部现金的人民币估值，包含 foreignCash
+  foreignCash?: import("./cash").ForeignCash[];
   liabilities: number; // 负债总额(= liabilityItems 之和)— 从净值扣减
   assetItems: AssetItem[]; // 资产明细(定期/基金/股票…)
   liabilityItems: LiabilityItem[]; // 负债明细(房贷/车贷…,含年化利率)
@@ -83,6 +84,7 @@ export function netWorth(a: { lockedAssets: number; cash: number; liabilities?: 
 
 export interface BackupAssetsJSON {
   total: number;
+  foreign_cash?: import("./cash").ForeignCash[];
   liabilities?: number | null;
   updated_at?: string | null; // ISO "2026-05-25T08:55:55.159Z"
   // 可选:资产/负债明细(Android 扩展;iOS/web 忽略未知字段,仍用 total/liabilities 总额)

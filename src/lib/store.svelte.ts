@@ -14,6 +14,7 @@ import type { Expense, Income, PassiveSource, UserAssets, BackupJSON, AssetItem,
 import type { AssetCurrency, CnyRates } from "./currency";
 import { valuation, type Holding, type Quote } from "./holdings";
 import { convertToCny, localDayKey } from "./currency";
+import { foreignTotal, validForeignCash, valueCash, type ForeignCash } from "./cash";
 import { exportBadgeMeta } from "./achievements.svelte";
 import { loadFqResult } from "./fq-test";
 
@@ -73,6 +74,7 @@ export function toBackup(): BackupJSON {
     },
     assets: {
       total: store.assets.lockedAssets + store.assets.cash,
+      foreign_cash: store.assets.foreignCash?.length ? store.assets.foreignCash : undefined,
       liabilities: store.assets.liabilities || undefined,
       updated_at: store.assets.updatedAt.toISOString(),
       asset_items: store.assets.assetItems.length
@@ -186,6 +188,7 @@ export function fromBackup(json: BackupJSON): Parsed {
     // 有资产明细:lockedAssets = 明细和,cash = total − 明细和(还原分桶);无明细:全落 cash(旧逻辑)
     lockedAssets: hasAssetItems ? lockedFromItems : 0,
     cash: hasAssetItems ? total - lockedFromItems : total,
+    foreignCash: json.assets?.foreign_cash?.map(row => ({...row})),
     balanceConfirmed: json.app_meta?.balance_confirmed ?? !!(frd || total || hasAssetItems || hasLiabItems || json.assets?.liabilities),
     liabilities: hasLiabItems ? liabFromItems : typeof json.assets?.liabilities === "number" ? Math.max(0, json.assets.liabilities) : 0,
     assetItems,
@@ -212,6 +215,7 @@ function copyLedger(source: typeof store) {
     passiveSources: source.passiveSources.map(p => ({ ...p })),
     assets: {
       ...source.assets,
+      foreignCash: source.assets.foreignCash?.map(row => ({...row})),
       assetItems: source.assets.assetItems.map(a => ({ ...a, holding:a.holding ? {...a.holding} : undefined })),
       liabilityItems: source.assets.liabilityItems.map(l => ({ ...l })),
     },
@@ -570,8 +574,15 @@ export function applyQuotes(quotes:Quote[],rates:CnyRates|null) {
 }
 
 export function revalueForeignAssetItems(rates: CnyRates) {
-  const before = store.assets.lockedAssets;
+  const before = store.assets.lockedAssets + store.assets.cash;
   let changed = false;
+  for (const row of store.assets.foreignCash ?? []) {
+    const next = convertToCny(row.balance, row.currency, rates);
+    if (next == null || !Number.isFinite(next) || next === row.cny) continue;
+    store.assets.cash += next - row.cny;
+    row.cny = next;
+    changed = true;
+  }
   for (const item of store.assets.assetItems) {
     if (item.currency !== "HKD" && item.currency !== "USD") continue;
     if (typeof item.currencyAmount !== "number" || !Number.isFinite(item.currencyAmount)) continue;
@@ -583,7 +594,7 @@ export function revalueForeignAssetItems(rates: CnyRates) {
   }
   if (!changed) return 0;
   recomputeAssetTotals();
-  return touch() ? Math.round((store.assets.lockedAssets - before) * 100) / 100 : 0;
+  return touch() ? Math.round((store.assets.lockedAssets + store.assets.cash - before) * 100) / 100 : 0;
 }
 export function removeAssetItem(id: string) {
   store.assets.assetItems = store.assets.assetItems.filter((x) => x.id !== id);
@@ -611,6 +622,17 @@ export function removeLiabilityItem(id: string) {
   store.assets.liabilityItems = store.assets.liabilityItems.filter((x) => x.id !== id);
   recomputeAssetTotals();
   touch();
+}
+
+export function setCashBalances(cny: number, balances: Parameters<typeof valueCash>[0], rates: CnyRates | null) {
+  const rows = valueCash(balances, rates, store.assets.foreignCash);
+  if (!rows || !validForeignCash(rows)) return false;
+  const cents = Math.round((cny + foreignTotal(rows)) * 100);
+  if (!Number.isSafeInteger(cents)) return false;
+  store.assets.cash = cents / 100;
+  store.assets.foreignCash = rows.length ? rows : undefined;
+  store.assets.balanceConfirmed = true;
+  return touch();
 }
 
 export function updateBucket(which: "cash", value: number) {
